@@ -1,6 +1,10 @@
 {
   "name": "axon-web",
   "version": "0.0.0",
+  "engines": {
+    "node": "^22.22.3 || ^24.15.0",
+    "npm": ">=10"
+  },
   "scripts": {
     "ng": "ng",
     "start": "ng serve",

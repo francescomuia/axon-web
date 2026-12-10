@@ -6,34 +6,33 @@ import {
 } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { provideRouter } from '@angular/router';
-import { OAuthService, OAuthStorage, provideOAuthClient } from 'angular-oauth2-oidc';
+import { AbstractSecurityStorage, provideAuth } from 'angular-auth-oidc-client';
 
 import { environment } from '../environments/environment';
-import { createOidcConfig } from './auth/oidc.config';
 import { routes } from './app.routes';
-
-import { OidcStorage } from './auth/oidc-storage';
-import { OidcFlowService } from './auth/oidc-flow.service';
+import { AuthSecurityStorage } from './auth/auth-security-storage';
+import { createNewOidcConfig } from './auth/new-oidc.config';
+import { NewOidcFlowService } from './auth/new-oidc-flow.service';
 
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
     provideRouter(routes),
     provideHttpClient(),
-    provideOAuthClient(),
-    OidcStorage,
-    { provide: OAuthStorage, useExisting: OidcStorage },
-    provideAppInitializer(() => {
-      if (environment.mode === 'mock') {
-        return;
-      }
 
-      const oauthService = inject(OAuthService);
-      const oidcFlow = inject(OidcFlowService);
-
-      oauthService.configure(createOidcConfig());
-
-      return oidcFlow.initialize();
-    }),
+    ...(environment.mode === 'mock'
+      ? []
+      : [
+          provideAuth({
+            config: createNewOidcConfig(environment, window.location.origin),
+          }),
+          AuthSecurityStorage,
+          {
+            provide: AbstractSecurityStorage,
+            useExisting: AuthSecurityStorage,
+          },
+          NewOidcFlowService,
+          provideAppInitializer(() => inject(NewOidcFlowService).initialize()),
+        ]),
   ],
 };

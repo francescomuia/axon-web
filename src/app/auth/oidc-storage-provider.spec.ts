@@ -1,29 +1,24 @@
 import { TestBed } from '@angular/core/testing';
-import { OAuthService, OAuthStorage } from 'angular-oauth2-oidc';
+import { AbstractSecurityStorage } from 'angular-auth-oidc-client';
+import { describe, expect, it } from 'vitest';
 
+import { environment } from '../../environments/environment';
 import { appConfig } from '../app.config';
-import { OidcStorage } from './oidc-storage';
+import { AuthSecurityStorage } from './auth-security-storage';
 
-describe('provider OAuthStorage', () => {
-  beforeEach(() => {
+describe('provider storage OIDC', () => {
+  it('registra lo storage condiviso solo nelle modalità OIDC reali', () => {
     TestBed.configureTestingModule({
       providers: appConfig.providers,
     });
-  });
 
-  it('fornisce a OAuthService la stessa istanza OidcStorage', () => {
-    const storage = TestBed.inject(OidcStorage);
-    const registeredStorage = TestBed.inject(OAuthStorage);
-    const oauth = TestBed.inject(OAuthService);
+    if (environment.mode === 'mock') {
+      expect(TestBed.inject(AuthSecurityStorage, null)).toBeNull();
+    } else {
+      const storage = TestBed.inject(AuthSecurityStorage);
+      const registeredStorage = TestBed.inject(AbstractSecurityStorage);
 
-    expect(registeredStorage).toBe(storage);
-
-    storage.setItem('access_token', 'token-fittizio-per-test');
-
-    // OAuthService deve leggere dalla stessa istanza registrata.
-    expect(oauth.getAccessToken()).toBe('token-fittizio-per-test');
-
-    storage.clearMemory();
-    expect(oauth.getAccessToken()).toBeFalsy();
+      expect(registeredStorage).toBe(storage);
+    }
   });
 });

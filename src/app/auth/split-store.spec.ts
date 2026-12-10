@@ -4,7 +4,7 @@ import { SplitStore } from './split-store.mjs';
 
 describe('SplitStore', () => {
   const configId = 'test-f3-t02';
-  const sessionKey = `axon.oidc.transaction.${configId}`;
+  const sessionKey = `axon.oidc.split-transaction.${configId}`;
 
   let storage: SplitStore;
 
@@ -131,5 +131,55 @@ describe('SplitStore', () => {
     );
 
     expect(() => storage.read(configId)).toThrow();
+  });
+
+  it('clearTransaction non rimuove le chiavi della vecchia libreria', () => {
+    const legacyKey = 'axon.oidc.transaction.nonce';
+    sessionStorage.setItem(legacyKey, 'nonce-legacy-fittizio');
+
+    try {
+      storage.write(
+        configId,
+        JSON.stringify({
+          authNonce: 'nonce-fittizio',
+          authzData: 'access-token-fittizio',
+        }),
+      );
+
+      storage.clearTransaction();
+
+      expect(sessionStorage.getItem(sessionKey)).toBeNull();
+      expect(sessionStorage.getItem(legacyKey)).toBe('nonce-legacy-fittizio');
+
+      // clearTransaction rimuove solo i dati persistiti, non quelli in memoria.
+      expect(JSON.parse(storage.read(configId)!).authzData).toBe('access-token-fittizio');
+    } finally {
+      sessionStorage.removeItem(legacyKey);
+      storage.clear();
+    }
+  });
+
+  it('clear non rimuove le chiavi della vecchia libreria', () => {
+    const legacyKey = 'axon.oidc.transaction.PKCE_verifier';
+    sessionStorage.setItem(legacyKey, 'verifier-legacy-fittizio');
+
+    try {
+      storage.write(
+        configId,
+        JSON.stringify({
+          codeVerifier: 'verifier-fittizio',
+          authzData: 'access-token-fittizio',
+        }),
+      );
+
+      storage.clear();
+
+      expect(sessionStorage.getItem(sessionKey)).toBeNull();
+      expect(sessionStorage.getItem(legacyKey)).toBe('verifier-legacy-fittizio');
+      expect(storage.read(configId)).toBeNull();
+    } finally {
+      sessionStorage.removeItem(legacyKey);
+      storage.clear();
+    }
   });
 });

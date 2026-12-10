@@ -1,7 +1,7 @@
 // Experimental and coupled to angular-auth-oidc-client 22.0.3's serialized state.
 // Do not use as a production security component.
 const ALLOWED = ['authNonce', 'authStateControl', 'codeVerifier', 'storageCodeFlowInProgress'];
-const PREFIX = 'axon.oidc.transaction.';
+const PREFIX = 'axon.oidc.split-transaction.';
 
 export class SplitStore {
   constructor(session) {

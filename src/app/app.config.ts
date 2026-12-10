@@ -13,6 +13,7 @@ import { createOidcConfig } from './auth/oidc.config';
 import { routes } from './app.routes';
 
 import { OidcStorage } from './auth/oidc-storage';
+import { OidcFlowService } from './auth/oidc-flow.service';
 
 export const appConfig: ApplicationConfig = {
   providers: [
@@ -23,10 +24,16 @@ export const appConfig: ApplicationConfig = {
     OidcStorage,
     { provide: OAuthStorage, useExisting: OidcStorage },
     provideAppInitializer(() => {
-      if (environment.mode !== 'mock') {
-        const oauthService = inject(OAuthService);
-        oauthService.configure(createOidcConfig());
+      if (environment.mode === 'mock') {
+        return;
       }
+
+      const oauthService = inject(OAuthService);
+      const oidcFlow = inject(OidcFlowService);
+
+      oauthService.configure(createOidcConfig());
+
+      return oidcFlow.initialize();
     }),
   ],
 };

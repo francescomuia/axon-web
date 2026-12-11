@@ -6,12 +6,13 @@ import {
   OidcSecurityService,
   provideAuth,
 } from 'angular-auth-oidc-client';
-import { firstValueFrom, of, throwError, Subject } from 'rxjs';
+import { firstValueFrom, map, of, throwError, Subject } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash, generateKeyPairSync, sign, webcrypto } from 'node:crypto';
 import { inspect } from 'node:util';
 
 import { AuthSecurityStorage } from './auth-security-storage';
+import { RefreshCoordinator } from './refresh-coordinator.experimental';
 import { NewOidcFlowService, OIDC_NAVIGATE } from './new-oidc-flow.service';
 
 const issuer = 'http://issuer.test';
@@ -525,5 +526,102 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     expect(await flow.getAccessToken()).toBe('');
     expect(await firstValueFrom(oidc.getAccessToken('test'))).toBe('');
     expect(await firstValueFrom(oidc.getRefreshToken('test'))).toBe('');
+  });
+  it('coordinatore sperimentale: revoca risolve chiamanti e ignora risposta tardiva', async () => {
+    const { flow, oidc, storage, requests, refreshResponse } = await setup(false, true, true);
+    await flow.initialize();
+    expect(await flow.getAccessToken()).toBe('accesso-fittizio');
+    const quarantine = vi.fn(() => storage.quarantine());
+    const start = vi.fn(() =>
+      oidc.forceRefreshSession(undefined, 'test').pipe(map((result) => result.isAuthenticated)),
+    );
+    const coordinator = new RefreshCoordinator(start, quarantine, 1000);
+    const first = coordinator.refresh();
+    const second = coordinator.refresh();
+    expect(first).toBe(second);
+    expect(requests.filter((item) => item === 'refresh-observed')).toHaveLength(1);
+    coordinator.revoke();
+    expect(await first).toBe(false);
+    expect(await second).toBe(false);
+    expect(quarantine).toHaveBeenCalledOnce();
+    refreshResponse.next(
+      new HttpResponse({
+        status: 200,
+        url: `${issuer}/token`,
+        body: {
+          access_token: 'accesso-tardivo-fittizio',
+          refresh_token: 'refresh-tardivo-fittizio',
+          token_type: 'Bearer',
+          expires_in: 300,
+        },
+      }),
+    );
+    refreshResponse.complete();
+    expect(await flow.getAccessToken()).toBe('');
+    expect(await firstValueFrom(oidc.getRefreshToken('test'))).toBe('');
+    expect(await coordinator.refresh()).toBe(false);
+    expect(start).toHaveBeenCalledOnce();
+  });
+  it('coordinatore sperimentale: teardown in errore non impedisce revoca e risposta ai chiamanti', async () => {
+    const { flow, oidc, storage, requests, refreshResponse } = await setup(false, true, true);
+    await flow.initialize();
+    const coordinator = new RefreshCoordinator(
+      () =>
+        oidc.forceRefreshSession(undefined, 'test').pipe(map((result) => result.isAuthenticated)),
+      () => storage.quarantine(),
+      1000,
+    );
+    const pending = coordinator.refresh();
+    expect(requests).toContain('refresh-observed');
+    storage.quarantine();
+    coordinator.revoke();
+    expect(await pending).toBe(false);
+    expect(coordinator.cleanupFailed).toBe(true);
+    expect(coordinator.isActive).toBe(false);
+    refreshResponse.next(
+      new HttpResponse({
+        status: 200,
+        url: `${issuer}/token`,
+        body: {
+          access_token: 'accesso-tardivo-fittizio',
+          refresh_token: 'refresh-tardivo-fittizio',
+          token_type: 'Bearer',
+          expires_in: 300,
+        },
+      }),
+    );
+    refreshResponse.complete();
+    expect(await flow.getAccessToken()).toBe('');
+    expect(await firstValueFrom(oidc.getRefreshToken('test'))).toBe('');
+  });
+  it('coordinatore sperimentale: refresh esplicito con risposta fittizia positiva', async () => {
+    const { flow, oidc, storage, requests, refreshResponse } = await setup(false, true, true);
+    await flow.initialize();
+    const coordinator = new RefreshCoordinator(
+      () =>
+        oidc.forceRefreshSession(undefined, 'test').pipe(map((result) => result.isAuthenticated)),
+      () => storage.quarantine(),
+      1000,
+    );
+    const pending = coordinator.refresh();
+    expect(requests).toContain('refresh-observed');
+    refreshResponse.next(
+      new HttpResponse({
+        status: 200,
+        url: `${issuer}/token`,
+        body: {
+          access_token: 'accesso-nuovo-fittizio',
+          refresh_token: 'refresh-nuovo-fittizio',
+          token_type: 'Bearer',
+          expires_in: 300,
+        },
+      }),
+    );
+    refreshResponse.complete();
+    expect(await pending).toBe(true);
+    expect(coordinator.isActive).toBe(true);
+    expect(storage.isQuarantined).toBe(false);
+    expect(await flow.getAccessToken()).toBe('accesso-nuovo-fittizio');
+    expect(await firstValueFrom(oidc.getRefreshToken('test'))).toBe('refresh-nuovo-fittizio');
   });
 });

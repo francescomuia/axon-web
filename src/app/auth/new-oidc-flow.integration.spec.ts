@@ -6,7 +6,7 @@ import {
   OidcSecurityService,
   provideAuth,
 } from 'angular-auth-oidc-client';
-import { firstValueFrom, of, throwError } from 'rxjs';
+import { firstValueFrom, of, throwError, Subject } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash, generateKeyPairSync, sign, webcrypto } from 'node:crypto';
 import { inspect } from 'node:util';
@@ -33,12 +33,13 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     sessionStorage.clear();
     window.history.replaceState(null, '', '/');
   });
-  async function setup(wrongKey = false, refresh = false) {
+  async function setup(wrongKey = false, refresh = false, delayed = false) {
     Object.defineProperty(window.crypto, 'subtle', { value: webcrypto.subtle, configurable: true });
     const issued = issuerKeys();
     const jwk = wrongKey ? issuerKeys().jwk : issued.jwk;
     const requests: string[] = [];
     const navigate = vi.fn();
+    const refreshResponse = new Subject<HttpResponse<unknown>>();
     const backend = {
       handle(req: HttpRequest<unknown>) {
         requests.push(`${req.method} ${req.url}`);
@@ -53,7 +54,9 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
         else if (req.method === 'POST' && req.url === `${issuer}/token`) {
           const form = new URLSearchParams(req.body as string);
           if (form.get('grant_type') === 'refresh_token') {
+            expect(form.get('refresh_token')).toBe('refresh-fittizio');
             requests.push('refresh-observed');
+            if (delayed) return refreshResponse;
             return throwError(() => new Error('refresh-fittizio-bloccato'));
           }
           expect(form.get('code')).toBe('codice-fittizio');
@@ -63,7 +66,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
             id_token: issued.idToken,
             refresh_token: 'refresh-fittizio',
             token_type: 'Bearer',
-            expires_in: refresh ? 1 : 300,
+            expires_in: refresh && !delayed ? 1 : 300,
           };
         } else if (req.method === 'GET' && req.url === `${issuer}/jwks`) body = { keys: [jwk] };
         else return throwError(() => new Error('Richiesta non prevista'));
@@ -109,7 +112,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
       }),
     );
     window.history.replaceState(null, '', `/?code=codice-fittizio&state=${state}`);
-    return { storage, oidc, flow, requests, navigate };
+    return { storage, oidc, flow, requests, navigate, refreshResponse };
   }
   it('accetta il callback firmato e pulisce transazione e URL', async () => {
     const { storage, oidc, flow, requests } = await setup();
@@ -391,5 +394,136 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     expect(requests).not.toContain(`POST ${issuer}/token`);
     getItem.mockRestore();
     expect(sessionStorage.getItem('axon.oidc.split-transaction.test')).toBeNull();
+  });
+  it('caratterizza risposta refresh tardiva con quarantena dello storage reale', async () => {
+    const { flow, oidc, storage, requests, refreshResponse } = await setup(false, true, true);
+    await flow.initialize();
+    expect(await flow.getAccessToken()).toBe('accesso-fittizio');
+    const pending = firstValueFrom(oidc.forceRefreshSession(undefined, 'test')).then(
+      () => 'successo',
+      () => 'errore',
+    );
+    expect(requests).toContain('refresh-observed');
+    storage.quarantine();
+    refreshResponse.next(
+      new HttpResponse({
+        status: 200,
+        url: `${issuer}/token`,
+        body: {
+          access_token: 'accesso-tardivo-fittizio',
+          refresh_token: 'refresh-tardivo-fittizio',
+          token_type: 'Bearer',
+          expires_in: 300,
+        },
+      }),
+    );
+    refreshResponse.complete();
+    expect(await pending).toBe('errore');
+    expect(storage.isQuarantined).toBe(true);
+    expect(await flow.getAccessToken()).toBe('');
+    expect(await firstValueFrom(oidc.getAccessToken('test'))).toBe('');
+    expect(await firstValueFrom(oidc.getRefreshToken('test'))).toBe('');
+  });
+  it('caratterizza errore in unsubscribe dopo quarantena, senza applicare risposta tardiva', async () => {
+    const { flow, oidc, storage, requests, refreshResponse } = await setup(false, true, true);
+    await flow.initialize();
+    expect(await flow.getAccessToken()).toBe('accesso-fittizio');
+    let emitted = false;
+    const subscription = oidc.forceRefreshSession(undefined, 'test').subscribe({
+      next: () => {
+        emitted = true;
+      },
+    });
+    expect(requests).toContain('refresh-observed');
+    storage.quarantine();
+    // Caratterizzazione di un errore reale di teardown, non un criterio di sicurezza superato.
+    expect(() => subscription.unsubscribe()).toThrow('Storage OIDC non disponibile');
+    refreshResponse.next(
+      new HttpResponse({
+        status: 200,
+        url: `${issuer}/token`,
+        body: {
+          access_token: 'accesso-tardivo-fittizio',
+          refresh_token: 'refresh-tardivo-fittizio',
+          token_type: 'Bearer',
+          expires_in: 300,
+        },
+      }),
+    );
+    refreshResponse.complete();
+    expect(emitted).toBe(false);
+    expect(storage.isQuarantined).toBe(true);
+    expect(await flow.getAccessToken()).toBe('');
+    expect(await firstValueFrom(oidc.getAccessToken('test'))).toBe('');
+    expect(await firstValueFrom(oidc.getRefreshToken('test'))).toBe('');
+  });
+  it('nega la risposta tardiva anche quando la rimozione persistente fallisce', async () => {
+    const { flow, oidc, storage, requests, refreshResponse } = await setup(false, true, true);
+    await flow.initialize();
+    expect(await flow.getAccessToken()).toBe('accesso-fittizio');
+    const pending = firstValueFrom(oidc.forceRefreshSession(undefined, 'test')).then(
+      () => 'successo',
+      () => 'errore',
+    );
+    expect(requests).toContain('refresh-observed');
+    sessionStorage.setItem(
+      'axon.oidc.split-transaction.test',
+      JSON.stringify({ authStateControl: state }),
+    );
+    const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new DOMException('storage-fittizio', 'SecurityError');
+    });
+    storage.quarantine();
+    expect(() => storage.clear()).toThrow();
+    refreshResponse.next(
+      new HttpResponse({
+        status: 200,
+        url: `${issuer}/token`,
+        body: {
+          access_token: 'accesso-tardivo-fittizio',
+          refresh_token: 'refresh-tardivo-fittizio',
+          token_type: 'Bearer',
+          expires_in: 300,
+        },
+      }),
+    );
+    refreshResponse.complete();
+    expect(await pending).toBe('errore');
+    expect(await flow.getAccessToken()).toBe('');
+    expect(await firstValueFrom(oidc.getAccessToken('test'))).toBe('');
+    expect(await firstValueFrom(oidc.getRefreshToken('test'))).toBe('');
+    expect(sessionStorage.getItem('axon.oidc.split-transaction.test')).not.toBeNull();
+    remove.mockRestore();
+  });
+  it('caratterizza unsubscribe prima della quarantena con risposta tardiva', async () => {
+    const { flow, oidc, storage, requests, refreshResponse } = await setup(false, true, true);
+    await flow.initialize();
+    expect(await flow.getAccessToken()).toBe('accesso-fittizio');
+    let emitted = false;
+    const subscription = oidc.forceRefreshSession(undefined, 'test').subscribe({
+      next: () => {
+        emitted = true;
+      },
+    });
+    expect(requests).toContain('refresh-observed');
+    expect(() => subscription.unsubscribe()).not.toThrow();
+    storage.quarantine();
+    refreshResponse.next(
+      new HttpResponse({
+        status: 200,
+        url: `${issuer}/token`,
+        body: {
+          access_token: 'accesso-tardivo-fittizio',
+          refresh_token: 'refresh-tardivo-fittizio',
+          token_type: 'Bearer',
+          expires_in: 300,
+        },
+      }),
+    );
+    refreshResponse.complete();
+    expect(emitted).toBe(false);
+    expect(await flow.getAccessToken()).toBe('');
+    expect(await firstValueFrom(oidc.getAccessToken('test'))).toBe('');
+    expect(await firstValueFrom(oidc.getRefreshToken('test'))).toBe('');
   });
 });

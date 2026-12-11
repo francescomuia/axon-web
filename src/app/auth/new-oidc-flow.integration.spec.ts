@@ -1,4 +1,11 @@
-import { HttpBackend, HttpRequest, HttpResponse, provideHttpClient } from '@angular/common/http';
+import {
+  HttpBackend,
+  HttpErrorResponse,
+  HttpRequest,
+  HttpResponse,
+  provideHttpClient,
+  withInterceptors,
+} from '@angular/common/http';
 import { TestBed } from '@angular/core/testing';
 import {
   AbstractSecurityStorage,
@@ -21,6 +28,7 @@ import { createHash, generateKeyPairSync, sign, webcrypto } from 'node:crypto';
 import { inspect } from 'node:util';
 
 import { AuthSecurityStorage } from './auth-security-storage';
+import { noRefreshRetryInterceptor, RefreshRetryGate } from './no-refresh-retry.interceptor';
 import { SplitStore } from './split-store.mjs';
 import { IntegratedRefreshExperiment } from './refresh-integration.experimental';
 import { RefreshCoordinator } from './refresh-coordinator.experimental';
@@ -94,6 +102,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     delayed = false,
     missingExpiry = false,
     enabled = false,
+    networkFailure = false,
   ) {
     let elapsed = 0;
     const setElapsed = (value: number) => {
@@ -131,7 +140,15 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
               refreshResponses[refreshNumber++] = response;
               return response;
             }
-            return throwError(() => new Error('refresh-fittizio-bloccato'));
+            return throwError(() =>
+              networkFailure
+                ? new HttpErrorResponse({
+                    status: 0,
+                    statusText: 'offline',
+                    error: new ProgressEvent('error'),
+                  })
+                : new Error('refresh-fittizio-bloccato'),
+            );
           }
           expect(form.get('code')).toBe('codice-fittizio');
           expect(form.get('code_verifier')).toBe('verifier-fittizio');
@@ -149,7 +166,8 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     };
     TestBed.configureTestingModule({
       providers: [
-        provideHttpClient(),
+        provideHttpClient(withInterceptors([noRefreshRetryInterceptor])),
+        { provide: RefreshRetryGate, useFactory: () => new RefreshRetryGate() },
         { provide: HttpBackend, useValue: backend },
         provideAuth({
           config: {
@@ -165,6 +183,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
             silentRenew: false,
             useRefreshToken: refresh,
             tokenRefreshInSeconds: 1,
+            refreshTokenRetryInSeconds: 0,
           },
         }),
         AuthSecurityStorage,
@@ -202,6 +221,19 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
       setElapsed,
     };
   }
+  it('libreria reale: errore rete refresh non invia il retry interno al backend', async () => {
+    const { flow, oidc, requests } = await setup(false, true, false, false, false, true);
+    const retryGate = TestBed.inject(RefreshRetryGate);
+    await flow.initialize();
+    await firstValueFrom(
+      oidc.forceRefreshSession(undefined, 'test').pipe(catchError((error) => of(error))),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(requests.filter((item) => item === 'refresh-observed')).toHaveLength(1);
+    expect(retryGate.rejectedRetries).toBe(1);
+    expect(requests.filter((item) => item === `POST ${issuer}/token`)).toHaveLength(2); // code exchange + one refresh
+    expect(await flow.getAccessToken()).toBe('');
+  });
   it('accetta il callback firmato e pulisce transazione e URL', async () => {
     const { storage, oidc, flow, requests } = await setup();
     await flow.initialize();

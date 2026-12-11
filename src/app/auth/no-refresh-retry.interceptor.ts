@@ -6,11 +6,19 @@ import { catchError, throwError } from 'rxjs';
 @Injectable({ providedIn: 'root' })
 export class RefreshRetryGate {
   private blocked = false;
+  private rejected = 0;
   reset(): void {
     this.blocked = false;
+    this.rejected = 0;
   }
   block(): void {
     this.blocked = true;
+  }
+  rejectRetry(): void {
+    this.rejected++;
+  }
+  get rejectedRetries(): number {
+    return this.rejected;
   }
   get isBlocked(): boolean {
     return this.blocked;
@@ -21,7 +29,10 @@ export const noRefreshRetryInterceptor: HttpInterceptorFn = (request, next) => {
   const gate = inject(RefreshRetryGate);
   const isRefresh =
     request.method === 'POST' && /grant_type=refresh_token(?:&|$)/.test(String(request.body ?? ''));
-  if (isRefresh && gate.isBlocked) return throwError(() => new Error('Refresh retry blocked'));
+  if (isRefresh && gate.isBlocked) {
+    gate.rejectRetry();
+    return throwError(() => new Error('Refresh retry blocked'));
+  }
   return next(request).pipe(
     catchError((error: unknown) => {
       if (isRefresh) {

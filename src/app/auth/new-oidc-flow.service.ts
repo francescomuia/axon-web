@@ -3,6 +3,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { OidcSecurityService } from 'angular-auth-oidc-client';
 import { BehaviorSubject, firstValueFrom, switchMap } from 'rxjs';
 import { AuthSecurityStorage } from './auth-security-storage';
+import { isValidTokenLifetime } from './token-lifetime';
 
 export const OIDC_NAVIGATE = new InjectionToken<(url: string) => void>('OIDC_NAVIGATE', {
   providedIn: 'root',
@@ -88,11 +89,7 @@ export class NewOidcFlowService {
           const epoch = this.epoch;
           const authResult = await firstValueFrom(this.oidc.getAuthenticationResult());
           const duration = authResult?.expires_in;
-          authenticated =
-            epoch === this.epoch &&
-            typeof duration === 'number' &&
-            Number.isFinite(duration) &&
-            duration > 0;
+          authenticated = epoch === this.epoch && isValidTokenLifetime(duration);
         }
       } catch {
         authenticated = false;

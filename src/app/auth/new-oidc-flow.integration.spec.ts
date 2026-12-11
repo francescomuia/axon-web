@@ -14,6 +14,7 @@ import { inspect } from 'node:util';
 import { AuthSecurityStorage } from './auth-security-storage';
 import { RefreshCoordinator } from './refresh-coordinator.experimental';
 import { RefreshSessionExperiment } from './refresh-session.experimental';
+import { validatedRefreshExperiment } from './validated-refresh.experimental';
 import { NewOidcFlowService, OIDC_NAVIGATE } from './new-oidc-flow.service';
 
 const issuer = 'http://issuer.test';
@@ -748,4 +749,47 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     expect(window.location.search).toBe('');
     subscription.unsubscribe();
   });
+  it.each([undefined, 60])(
+    'refresh sperimentale controlla la durata nel risultato reale: %s',
+    async (expires) => {
+      const { flow, oidc, storage, requests, refreshResponse } = await setup(false, true, true);
+      await flow.initialize();
+      const coordinator = new RefreshCoordinator(
+        () =>
+          validatedRefreshExperiment(
+            () =>
+              oidc
+                .forceRefreshSession(undefined, 'test')
+                .pipe(map((result) => result.isAuthenticated)),
+            () => oidc.getAuthenticationResult('test'),
+          ),
+        () => storage.quarantine(),
+        1000,
+      );
+      const session = new RefreshSessionExperiment(coordinator, () => flow.getAccessToken());
+      const pending = session.refresh();
+      expect(requests).toContain('refresh-observed');
+      refreshResponse.next(
+        new HttpResponse({
+          status: 200,
+          url: `${issuer}/token`,
+          body: {
+            access_token: 'accesso-nuovo-fittizio',
+            refresh_token: 'refresh-nuovo-fittizio',
+            token_type: 'Bearer',
+            ...(expires === undefined ? {} : { expires_in: expires }),
+          },
+        }),
+      );
+      refreshResponse.complete();
+      const accepted = expires !== undefined;
+      expect(await pending).toBe(accepted);
+      expect(storage.isQuarantined).toBe(!accepted);
+      expect(await session.getAccessToken()).toBe(accepted ? 'accesso-nuovo-fittizio' : '');
+      if (!accepted) {
+        expect(await session.refresh()).toBe(false);
+        expect(requests.filter((value) => value === 'refresh-observed')).toHaveLength(1);
+      }
+    },
+  );
 });

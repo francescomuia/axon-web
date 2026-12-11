@@ -12,7 +12,8 @@
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
     "test": "ng test",
-    "lint": "ng lint"
+    "lint": "ng lint",
+    "test:oidc-boundary": "node --test test/oidc-import-boundary.test.cjs"
   },
   "private": true,
   "packageManager": "npm@10.9.8",

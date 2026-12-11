@@ -33,6 +33,43 @@ module.exports = defineConfig([
       ],
     },
   },
+  // Solo il bootstrap e l'adapter OIDC possono accedere direttamente alla libreria.
+  // Le feature passano dalla facciata applicativa; non è una sandbox di sicurezza.
+  {
+    files: ['src/**/*.ts'],
+    ignores: [
+      '**/*.spec.ts',
+      'src/app/app.config.ts',
+      'src/app/auth/auth-security-storage.ts',
+      'src/app/auth/new-oidc-flow.service.ts',
+      'src/app/auth/new-oidc.config.ts',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['angular-auth-oidc-client', 'angular-auth-oidc-client/**'],
+              message: 'Usare la facciata OIDC applicativa, non la libreria direttamente.',
+            },
+          ],
+        },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: 'ImportExpression[source.value=/^angular-auth-oidc-client(?:\\/|$)/]',
+          message: 'Usare la facciata OIDC applicativa, non la libreria direttamente.',
+        },
+        {
+          selector:
+            "CallExpression[callee.name='require'] > Literal.arguments[value=/^angular-auth-oidc-client(?:\\/|$)/]",
+          message: 'Usare la facciata OIDC applicativa, non la libreria direttamente.',
+        },
+      ],
+    },
+  },
   {
     files: ['**/*.html'],
     extends: [angular.configs.templateRecommended, angular.configs.templateAccessibility],

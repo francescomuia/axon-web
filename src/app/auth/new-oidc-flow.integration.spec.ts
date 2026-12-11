@@ -161,4 +161,49 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     await new Promise((resolve) => setTimeout(resolve, 3500));
     expect(requests).toContain('refresh-observed');
   }, 8000);
+
+  it('caratterizza un errore persistente di removeItem con refresh attivo', async () => {
+    const { storage, oidc, flow, requests } = await setup(false, true);
+    const original = storage.clearTransaction.bind(storage);
+    const nativeRemove = Storage.prototype.removeItem;
+
+    let failure = false;
+    let failedRemovals = 0;
+
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+    ) {
+      if (failure && key.startsWith('axon.oidc.split-transaction.')) {
+        failedRemovals++;
+        throw new DOMException('storage-fittizio', 'SecurityError');
+      }
+
+      nativeRemove.call(this, key);
+    });
+
+    vi.spyOn(storage, 'clearTransaction').mockImplementation(() => {
+      // La chiave fittizia assicura che la pulizia invochi removeItem.
+      sessionStorage.setItem(
+        'axon.oidc.split-transaction.test',
+        JSON.stringify({ authStateControl: state }),
+      );
+
+      failure = true;
+      original();
+    });
+
+    await flow.initialize();
+
+    expect(flow.status).toBe('callback-error');
+    expect(failedRemovals).toBeGreaterThanOrEqual(2);
+    expect(window.location.search).toBe('');
+    expect((await firstValueFrom(oidc.isAuthenticated$)).isAuthenticated).toBe(true);
+    expect(await firstValueFrom(oidc.getAccessToken('test'))).toBe('');
+    expect(await firstValueFrom(oidc.getRefreshToken('test'))).toBe('');
+
+    await new Promise((resolve) => setTimeout(resolve, 3500));
+
+    expect(requests).not.toContain('refresh-observed');
+  }, 8000);
 });

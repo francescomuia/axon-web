@@ -13,6 +13,7 @@ import { inspect } from 'node:util';
 
 import { AuthSecurityStorage } from './auth-security-storage';
 import { RefreshCoordinator } from './refresh-coordinator.experimental';
+import { RefreshSessionExperiment } from './refresh-session.experimental';
 import { NewOidcFlowService, OIDC_NAVIGATE } from './new-oidc-flow.service';
 
 const issuer = 'http://issuer.test';
@@ -623,5 +624,55 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     expect(storage.isQuarantined).toBe(false);
     expect(await flow.getAccessToken()).toBe('accesso-nuovo-fittizio');
     expect(await firstValueFrom(oidc.getRefreshToken('test'))).toBe('refresh-nuovo-fittizio');
+  });
+  it('sessione sperimentale nega il token durante refresh e concede il nuovo dopo successo', async () => {
+    const { flow, oidc, storage, requests, refreshResponse } = await setup(false, true, true);
+    await flow.initialize();
+    const coordinator = new RefreshCoordinator(
+      () =>
+        oidc.forceRefreshSession(undefined, 'test').pipe(map((result) => result.isAuthenticated)),
+      () => storage.quarantine(),
+      1000,
+    );
+    const session = new RefreshSessionExperiment(coordinator, () => flow.getAccessToken());
+    expect(await session.getAccessToken()).toBe('accesso-fittizio');
+    const pending = session.refresh();
+    expect(requests).toContain('refresh-observed');
+    expect(await session.getAccessToken()).toBe('');
+    refreshResponse.next(
+      new HttpResponse({
+        status: 200,
+        url: `${issuer}/token`,
+        body: {
+          access_token: 'accesso-nuovo-fittizio',
+          refresh_token: 'refresh-nuovo-fittizio',
+          token_type: 'Bearer',
+          expires_in: 300,
+        },
+      }),
+    );
+    refreshResponse.complete();
+    expect(await pending).toBe(true);
+    expect(await session.getAccessToken()).toBe('accesso-nuovo-fittizio');
+    expect(await firstValueFrom(oidc.getRefreshToken('test'))).toBe('refresh-nuovo-fittizio');
+  });
+  it('sessione sperimentale nega token e retry dopo errore sul refresh', async () => {
+    const { flow, oidc, storage, requests, refreshResponse } = await setup(false, true, true);
+    await flow.initialize();
+    const coordinator = new RefreshCoordinator(
+      () =>
+        oidc.forceRefreshSession(undefined, 'test').pipe(map((result) => result.isAuthenticated)),
+      () => storage.quarantine(),
+      1000,
+    );
+    const session = new RefreshSessionExperiment(coordinator, () => flow.getAccessToken());
+    const pending = session.refresh();
+    expect(requests).toContain('refresh-observed');
+    refreshResponse.error(new Error('errore-fittizio'));
+    expect(await pending).toBe(false);
+    expect(storage.isQuarantined).toBe(true);
+    expect(await session.getAccessToken()).toBe('');
+    expect(await session.refresh()).toBe(false);
+    expect(requests.filter((value) => value === 'refresh-observed')).toHaveLength(1);
   });
 });

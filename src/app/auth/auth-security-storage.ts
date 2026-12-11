@@ -5,7 +5,11 @@ import { SplitStore } from './split-store.mjs';
 
 @Injectable()
 export class AuthSecurityStorage extends AbstractSecurityStorage {
-  private readonly store = new SplitStore(window.sessionStorage);
+  private instance: SplitStore | undefined;
+
+  private get store(): SplitStore {
+    return (this.instance ??= new SplitStore(window.sessionStorage));
+  }
 
   override read(key: string): string | null {
     return this.store.read(key);

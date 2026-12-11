@@ -18,41 +18,64 @@ export class NewOidcFlowService {
     const isCallback = url.searchParams.has('code') || url.searchParams.has('error');
 
     if (!isCallback) {
-      // Un precedente tentativo non completato non va riutilizzato.
-      this.storage.clearTransaction();
+      try {
+        this.storage.clearTransaction();
+      } catch {
+        this.status = 'callback-error';
+      }
       return;
     }
 
+    let authenticated: boolean;
+
     try {
-      // I metadati discovery sono in memoria e vanno ricaricati
-      // dopo il redirect dal provider.
       const result = await firstValueFrom(
         this.oidc.preloadAuthWellKnownDocument().pipe(switchMap(() => this.oidc.checkAuth())),
       );
 
-      if (result.isAuthenticated) {
-        this.status = 'authenticated';
-      } else {
-        this.storage.clear();
-        this.status = 'callback-error';
-      }
+      authenticated = result.isAuthenticated;
     } catch {
-      this.storage.clear();
-      this.status = 'callback-error';
+      authenticated = false;
     } finally {
-      this.storage.clearTransaction();
-      this.removeCallbackParameters();
+      try {
+        this.storage.clearTransaction();
+      } catch {
+        authenticated = false;
+      } finally {
+        // Deve essere eseguito anche se la pulizia dello storage fallisce.
+        this.removeCallbackParameters();
+      }
+    }
+
+    if (authenticated) {
+      this.status = 'authenticated';
+      return;
+    }
+
+    this.status = 'callback-error';
+
+    try {
+      this.storage.clear();
+    } catch {
+      // Nessun fallback su un altro storage e nessun dato sensibile nel log.
     }
   }
 
   startLogin(): void {
-    this.storage.clear();
     this.status = 'idle';
 
     try {
+      this.storage.clear();
       this.oidc.authorize();
     } catch {
-      this.storage.clear();
+      this.status = 'callback-error';
+
+      try {
+        this.storage.clear();
+      } catch {
+        // Non usare storage alternativi.
+      }
+
       throw new Error('Impossibile avviare il login OIDC');
     }
   }

@@ -11,8 +11,12 @@ export class SplitStore {
   read(key) {
     const persistent = this.session.getItem(PREFIX + key);
     const transaction = persistent === null ? {} : JSON.parse(persistent);
-    if (!transaction || Array.isArray(transaction) || typeof transaction !== 'object' ||
-        Object.keys(transaction).some(k => !ALLOWED.includes(k))) {
+    if (
+      !transaction ||
+      Array.isArray(transaction) ||
+      typeof transaction !== 'object' ||
+      Object.keys(transaction).some((k) => !ALLOWED.includes(k))
+    ) {
       throw new Error('Invalid transaction storage');
     }
     const memory = this.memory.get(key);
@@ -21,14 +25,19 @@ export class SplitStore {
   }
   write(key, value) {
     const source = JSON.parse(value);
-    if (!source || Array.isArray(source) || typeof source !== 'object') throw new Error('Invalid OIDC state');
+    if (!source || Array.isArray(source) || typeof source !== 'object')
+      throw new Error('Invalid OIDC state');
     const transaction = {};
     const memory = {};
     for (const [name, item] of Object.entries(source)) {
       if (ALLOWED.includes(name)) {
         // The library clears authNonce by writing null after validation.
         if (name === 'authNonce' && item === null) continue;
-        if (name === 'storageCodeFlowInProgress' ? typeof item !== 'boolean' : typeof item !== 'string') {
+        if (
+          name === 'storageCodeFlowInProgress'
+            ? typeof item !== 'boolean'
+            : typeof item !== 'string'
+        ) {
           throw new Error('Invalid transaction field type');
         }
         transaction[name] = item;
@@ -37,17 +46,25 @@ export class SplitStore {
       }
     }
     // Fail closed on sessionStorage failure; never fall back to localStorage.
-    if (Object.keys(transaction).length) this.session.setItem(PREFIX + key, JSON.stringify(transaction));
+    if (Object.keys(transaction).length)
+      this.session.setItem(PREFIX + key, JSON.stringify(transaction));
     else this.session.removeItem(PREFIX + key);
     this.memory.set(key, memory);
   }
-  remove(key) { this.session.removeItem(PREFIX + key); this.memory.delete(key); }
+  remove(key) {
+    this.session.removeItem(PREFIX + key);
+    this.memory.delete(key);
+  }
   clear() {
-    for (let i = this.session.length - 1; i >= 0; i--) {
-      const key = this.session.key(i);
-      if (key?.startsWith(PREFIX)) this.session.removeItem(key);
+    try {
+      for (let i = this.session.length - 1; i >= 0; i--) {
+        const key = this.session.key(i);
+        if (key?.startsWith(PREFIX)) this.session.removeItem(key);
+      }
+    } finally {
+      // Anche se sessionStorage fallisce, i dati in memoria vengono rimossi.
+      this.memory.clear();
     }
-    this.memory.clear();
   }
   clearTransaction() {
     for (let i = this.session.length - 1; i >= 0; i--) {

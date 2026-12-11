@@ -103,4 +103,45 @@ describe('NewOidcFlowService', () => {
     expect(storage.clear).toHaveBeenCalledOnce();
     expect(oidc.authorize).toHaveBeenCalledOnce();
   });
+
+  it('rifiuta il callback e ripulisce l’URL se la pulizia della transazione fallisce', async () => {
+    window.history.replaceState(null, '', '/?code=codice-fittizio&state=stato-fittizio');
+
+    storage.clearTransaction.mockImplementation(() => {
+      throw new Error('storage non disponibile');
+    });
+
+    const flow = TestBed.inject(NewOidcFlowService);
+
+    await flow.initialize();
+
+    expect(flow.status).toBe('callback-error');
+    expect(storage.clear).toHaveBeenCalledOnce();
+    expect(window.location.search).toBe('');
+  });
+
+  it('non avvia il login se lo storage non è disponibile', () => {
+    storage.clear.mockImplementation(() => {
+      throw new Error('storage non disponibile');
+    });
+
+    const flow = TestBed.inject(NewOidcFlowService);
+
+    expect(() => flow.startLogin()).toThrow('Impossibile avviare il login OIDC');
+    expect(flow.status).toBe('callback-error');
+    expect(oidc.authorize).not.toHaveBeenCalled();
+  });
+
+  it('segnala errore se non può pulire una transazione abbandonata', async () => {
+    storage.clearTransaction.mockImplementation(() => {
+      throw new Error('storage non disponibile');
+    });
+
+    const flow = TestBed.inject(NewOidcFlowService);
+
+    await flow.initialize();
+
+    expect(flow.status).toBe('callback-error');
+    expect(oidc.checkAuth).not.toHaveBeenCalled();
+  });
 });

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SplitStore } from './split-store.mjs';
 
@@ -180,6 +180,30 @@ describe('SplitStore', () => {
     } finally {
       sessionStorage.removeItem(legacyKey);
       storage.clear();
+    }
+  });
+  it('rimuove i dati in memoria anche se la pulizia persistente fallisce', () => {
+    storage.write(configId, JSON.stringify({ authzData: 'access-token-fittizio' }));
+
+    const removeItem = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new Error('storage non disponibile');
+    });
+
+    // Serve una chiave con il prefisso per esercitare removeItem durante clear.
+    sessionStorage.setItem(sessionKey, '{}');
+
+    try {
+      expect(() => storage.clear()).toThrow();
+
+      // Dopo aver ripristinato removeItem, rimuoviamo la transazione persistita:
+      // una lettura non deve ritrovare il token che era in memoria.
+      removeItem.mockRestore();
+      sessionStorage.removeItem(sessionKey);
+
+      expect(storage.read(configId)).toBeNull();
+    } finally {
+      removeItem.mockRestore();
+      sessionStorage.removeItem(sessionKey);
     }
   });
 });

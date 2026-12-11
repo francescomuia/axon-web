@@ -333,4 +333,38 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     ])
       expect(logs).not.toContain(value);
   });
+  it('rifiuta state diverso prima dello scambio del codice', async () => {
+    const { flow, requests } = await setup();
+    window.history.replaceState(null, '', '/?code=codice-fittizio&state=stato-diverso-fittizio');
+    await flow.initialize();
+    expect(flow.status).toBe('callback-error');
+    expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+    expect(await flow.getAccessToken()).toBe('');
+    expect(requests).not.toContain(`POST ${issuer}/token`);
+    expect(sessionStorage.getItem('axon.oidc.split-transaction.test')).toBeNull();
+    expect(window.location.search).toBe('');
+  });
+  it('non naviga e non ripiega su localStorage se sessionStorage rifiuta la scrittura', async () => {
+    const { flow, storage, navigate, requests } = await setup();
+    const localBefore = { ...localStorage };
+    const nativeSet = Storage.prototype.setItem;
+    let failures = 0;
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+      if (this === sessionStorage && key.startsWith('axon.oidc.split-transaction.')) {
+        failures++;
+        throw new DOMException('storage-fittizio', 'SecurityError');
+      }
+      nativeSet.call(this, key, value);
+    });
+    await expect(flow.startLogin()).rejects.toThrow('Impossibile avviare il login OIDC');
+    expect(failures).toBeGreaterThan(0);
+    expect(requests).toContain(`GET ${issuer}/.well-known/openid-configuration`);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(storage.isQuarantined).toBe(true);
+    expect(flow.status).toBe('callback-error');
+    expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+    expect(await flow.getAccessToken()).toBe('');
+    expect({ ...localStorage }).toEqual(localBefore);
+    expect(sessionStorage.getItem('axon.oidc.split-transaction.test')).toBeNull();
+  });
 });

@@ -14,12 +14,18 @@ import { AuthSecurityStorage } from './auth/auth-security-storage';
 import { createOidcConfig } from './auth/oidc.config';
 import { OidcSessionService } from './auth/oidc-session.service';
 import { noRefreshRetryInterceptor } from './auth/no-refresh-retry.interceptor';
+import { apiBearerInterceptor } from './auth/api-bearer.interceptor';
 
 export const appConfig: ApplicationConfig = {
   providers: [
     provideBrowserGlobalErrorListeners(),
     provideRouter(routes),
-    provideHttpClient(withInterceptors([noRefreshRetryInterceptor])),
+    provideHttpClient(
+      withInterceptors([
+        noRefreshRetryInterceptor,
+        ...(environment.mode === 'mock' ? [] : [apiBearerInterceptor]),
+      ]),
+    ),
 
     ...(environment.mode === 'mock'
       ? []

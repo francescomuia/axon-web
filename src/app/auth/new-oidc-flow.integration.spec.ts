@@ -9,6 +9,7 @@ import {
 import { firstValueFrom, of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash, generateKeyPairSync, sign, webcrypto } from 'node:crypto';
+import { inspect } from 'node:util';
 
 import { AuthSecurityStorage } from './auth-security-storage';
 import { NewOidcFlowService, OIDC_NAVIGATE } from './new-oidc-flow.service';
@@ -244,4 +245,92 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     expect(await firstValueFrom(flow.authenticated$)).toBe(false);
     expect(requests).not.toContain('refresh-observed');
   }, 8000);
+  it('gestisce callback error senza token, persistenza o dati sensibili in console', async () => {
+    const { flow, requests, storage } = await setup();
+    const spies = [
+      vi.spyOn(console, 'log'),
+      vi.spyOn(console, 'warn'),
+      vi.spyOn(console, 'error'),
+      vi.spyOn(console, 'debug'),
+    ];
+    window.history.replaceState(
+      null,
+      '',
+      `/?error=access_denied&error_description=descrizione-fittizia&state=${state}`,
+    );
+    await flow.initialize();
+    expect(flow.status).toBe('callback-error');
+    expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+    expect(await flow.getAccessToken()).toBe('');
+    expect(storage.isQuarantined).toBe(true);
+    expect(sessionStorage.getItem('axon.oidc.split-transaction.test')).toBeNull();
+    expect(window.location.search).toBe('');
+    expect(requests).not.toContain(`POST ${issuer}/token`);
+    const logs = spies
+      .flatMap((spy) => spy.mock.calls)
+      .map((args) => inspect(args, { depth: Infinity, maxStringLength: null }))
+      .join(' ');
+    for (const value of [
+      nonce,
+      state,
+      'verifier-fittizio',
+      'descrizione-fittizia',
+      'accesso-fittizio',
+      'refresh-fittizio',
+    ])
+      expect(logs).not.toContain(value);
+    expect(JSON.stringify(localStorage)).not.toContain('accesso-fittizio');
+    expect(JSON.stringify(sessionStorage)).not.toContain('accesso-fittizio');
+  });
+  it('pulisce una transazione abbandonata senza richieste o cancellare altri dati', async () => {
+    const { flow, storage, requests } = await setup();
+    const other = 'dato-non-oidc-test';
+    sessionStorage.setItem(other, 'preservato');
+    window.history.replaceState(null, '', '/');
+    await flow.initialize();
+    expect(flow.status).toBe('idle');
+    expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+    expect(storage.isQuarantined).toBe(false);
+    expect(sessionStorage.getItem('axon.oidc.split-transaction.test')).toBeNull();
+    expect(sessionStorage.getItem(other)).toBe('preservato');
+    expect(requests).toEqual([]);
+    sessionStorage.removeItem(other);
+  });
+  it('rifiuta nonce diverso senza mostrare i valori in console', async () => {
+    const { flow, storage } = await setup();
+    storage.write(
+      'test',
+      JSON.stringify({
+        authStateControl: state,
+        authNonce: 'nonce-diverso-fittizio',
+        codeVerifier: 'verifier-fittizio',
+        storageCodeFlowInProgress: true,
+      }),
+    );
+    const spies = [
+      vi.spyOn(console, 'log'),
+      vi.spyOn(console, 'warn'),
+      vi.spyOn(console, 'error'),
+      vi.spyOn(console, 'debug'),
+    ];
+    await flow.initialize();
+    expect(flow.status).toBe('callback-error');
+    expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+    expect(await flow.getAccessToken()).toBe('');
+    expect(sessionStorage.getItem('axon.oidc.split-transaction.test')).toBeNull();
+    expect(window.location.search).toBe('');
+    const logs = spies
+      .flatMap((spy) => spy.mock.calls)
+      .map((args) => inspect(args, { depth: Infinity, maxStringLength: null }))
+      .join(' ');
+    for (const value of [
+      nonce,
+      'nonce-diverso-fittizio',
+      state,
+      'verifier-fittizio',
+      'accesso-fittizio',
+      'refresh-fittizio',
+    ])
+      expect(logs).not.toContain(value);
+  });
 });

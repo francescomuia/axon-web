@@ -51,6 +51,13 @@ export class NewOidcFlowService {
       window.removeEventListener('pageshow', recheck);
       this.revoke();
     });
+    this.storage.quarantine$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => {
+      // Nega subito la UI; non annullare la subscription OIDC rientrando nel suo teardown.
+      this.epoch++;
+      this.authenticatedState.next(false);
+      this.status = 'callback-error';
+      queueMicrotask(() => this.refreshSession?.revoke());
+    });
     this.oidc.isAuthenticated$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (result) => {
         if (!result.isAuthenticated) this.revoke();
@@ -162,6 +169,7 @@ export class NewOidcFlowService {
               this.authenticatedState.next(false);
               this.status = 'callback-error';
             },
+            () => !this.storage.isQuarantined,
           );
           this.refreshSession = session;
           session.start(duration, anchor);

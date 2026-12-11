@@ -22,6 +22,7 @@ describe('NewOidcFlowService', () => {
     clearTransaction: ReturnType<typeof vi.fn>;
     quarantine: ReturnType<typeof vi.fn>;
     isQuarantined: boolean;
+    quarantine$: Subject<void>;
   };
 
   beforeEach(() => {
@@ -46,6 +47,7 @@ describe('NewOidcFlowService', () => {
       clearTransaction: vi.fn(),
       quarantine: vi.fn(),
       isQuarantined: false,
+      quarantine$: new Subject<void>(),
     };
 
     TestBed.configureTestingModule({

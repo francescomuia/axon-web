@@ -1,4 +1,4 @@
-import { Subject } from 'rxjs';
+import { Observable, Subject } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { IntegratedRefreshExperiment } from './refresh-integration.experimental';
 const base = { wallMs: 1_700_000_000_000, monotonicMs: 1000 };
@@ -138,5 +138,65 @@ describe('composizione sperimentale refresh', () => {
     expect(await session.getAccessToken()).toBe('');
     expect(quarantine).toHaveBeenCalledOnce();
     expect(start).not.toHaveBeenCalled();
+  });
+  it('revoca su teardown della sottoscrizione che lancia', async () => {
+    vi.useFakeTimers();
+    let time = 0;
+    const quarantine = vi.fn();
+    const source = new Subject<unknown>();
+    const sourceWithError = () =>
+      new Observable<unknown>((subscriber) => {
+        const sub = source.subscribe(subscriber);
+        return () => {
+          sub.unsubscribe();
+          throw new Error('teardown-fittizio');
+        };
+      });
+    const session = new IntegratedRefreshExperiment(
+      () => at(time),
+      sourceWithError,
+      async () => 'token-fittizio',
+      quarantine,
+      1000,
+    );
+    session.start(120, at(0));
+    time = 96_000;
+    await vi.advanceTimersByTimeAsync(96_000);
+    session.revoke();
+    expect(quarantine).toHaveBeenCalledOnce();
+    expect(await session.getAccessToken()).toBe('');
+  });
+
+  it('non concede token se il teardown fallisce dopo risultato positivo', async () => {
+    vi.useFakeTimers();
+    let time = 0;
+    const source = new Subject<unknown>();
+    const quarantine = vi.fn();
+    const teardown = vi.fn(() => {
+      throw new Error('teardown-fittizio');
+    });
+    const session = new IntegratedRefreshExperiment(
+      () => at(time),
+      () =>
+        new Observable<unknown>((subscriber) => {
+          const sub = source.subscribe(subscriber);
+          return () => {
+            sub.unsubscribe();
+            teardown();
+          };
+        }),
+      async () => 'token-fittizio',
+      quarantine,
+      1000,
+    );
+    session.start(120, at(0));
+    time = 96_000;
+    await vi.advanceTimersByTimeAsync(96_000);
+    source.next(120);
+    source.complete();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(teardown).toHaveBeenCalledOnce();
+    expect(await session.getAccessToken()).toBe('');
+    expect(quarantine).toHaveBeenCalledOnce();
   });
 });

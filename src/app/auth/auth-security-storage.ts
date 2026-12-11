@@ -1,5 +1,6 @@
 import { Injectable } from '@angular/core';
 import { AbstractSecurityStorage } from 'angular-auth-oidc-client';
+import { Subject } from 'rxjs';
 
 import { SplitStore } from './split-store.mjs';
 
@@ -7,14 +8,21 @@ import { SplitStore } from './split-store.mjs';
 export class AuthSecurityStorage extends AbstractSecurityStorage {
   private instance: SplitStore | undefined;
   private quarantined = false;
+  private readonly quarantineEvent = new Subject<void>();
+  readonly quarantine$ = this.quarantineEvent.asObservable();
 
   get isQuarantined(): boolean {
     return this.quarantined;
   }
 
   quarantine(): void {
+    if (this.quarantined) return;
     this.quarantined = true;
-    this.instance?.discardMemory();
+    try {
+      this.instance?.discardMemory();
+    } finally {
+      this.quarantineEvent.next();
+    }
   }
 
   private get store(): SplitStore {
@@ -23,23 +31,50 @@ export class AuthSecurityStorage extends AbstractSecurityStorage {
 
   override read(key: string): string | null {
     if (this.quarantined) return null;
-    return this.store.read(key);
+    try {
+      return this.store.read(key);
+    } catch (error) {
+      this.quarantine();
+      throw error;
+    }
   }
 
   override write(key: string, value: string): void {
     if (this.quarantined) throw new Error('Storage OIDC non disponibile');
-    this.store.write(key, value);
+    try {
+      this.store.write(key, value);
+    } catch (error) {
+      // Alcune subscription interne possono sopprimere l'eccezione: l'errore
+      // deve restare visibile al gate anche dopo il completamento apparente.
+      this.quarantine();
+      throw error;
+    }
   }
 
   override remove(key: string): void {
-    this.store.remove(key);
+    try {
+      this.store.remove(key);
+    } catch (error) {
+      this.quarantine();
+      throw error;
+    }
   }
 
   override clear(): void {
-    this.store.clear();
+    try {
+      this.store.clear();
+    } catch (error) {
+      this.quarantine();
+      throw error;
+    }
   }
 
   clearTransaction(): void {
-    this.store.clearTransaction();
+    try {
+      this.store.clearTransaction();
+    } catch (error) {
+      this.quarantine();
+      throw error;
+    }
   }
 }

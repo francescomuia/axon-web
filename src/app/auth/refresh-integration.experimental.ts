@@ -1,4 +1,5 @@
-import { Observable, map, single } from 'rxjs';
+import { Observable, map } from 'rxjs';
+import { guardRefreshResult } from './guard-refresh-result.experimental';
 import { type ClockSample, type LifetimeWindowExperiment } from './lifetime-window.experimental';
 import { createRefreshWindowExperiment } from './refresh-policy.experimental';
 import { RefreshCoordinator } from './refresh-coordinator.experimental';
@@ -20,12 +21,12 @@ export class IntegratedRefreshExperiment {
     quarantine: () => void,
     timeoutMs: number,
     private readonly onRevoked: () => void = () => undefined,
+    private readonly storageAvailable: () => boolean = () => true,
   ) {
     this.coordinator = new RefreshCoordinator(
       () => {
         this.pendingDuration = undefined;
-        return startRefresh().pipe(
-          single(),
+        return guardRefreshResult(startRefresh()).pipe(
           map((duration) => {
             // Un numero viene validato nuovamente costruendo la nuova finestra.
             this.pendingDuration = duration;
@@ -49,11 +50,17 @@ export class IntegratedRefreshExperiment {
   }
 
   async getAccessToken(): Promise<string> {
-    if (this.state !== 'active' || !this.checkWindow()) return '';
+    if (this.state !== 'active' || !this.storageAvailable() || !this.checkWindow()) return '';
     const epoch = this.epoch;
     try {
       const token = await this.readToken();
-      if (this.state !== 'active' || epoch !== this.epoch || !this.checkWindow()) return '';
+      if (
+        this.state !== 'active' ||
+        epoch !== this.epoch ||
+        !this.storageAvailable() ||
+        !this.checkWindow()
+      )
+        return '';
       return token;
     } catch {
       this.revoke();
@@ -145,7 +152,7 @@ export class IntegratedRefreshExperiment {
     void this.coordinator.refresh().then(
       (valid) => {
         if (this.state !== 'refreshing' || this.epoch !== epoch) return;
-        if (!valid) {
+        if (!valid || !this.storageAvailable()) {
           this.revoke();
           return;
         }

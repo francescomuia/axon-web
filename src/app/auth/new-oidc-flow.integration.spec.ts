@@ -6,12 +6,13 @@ import {
   OidcSecurityService,
   provideAuth,
 } from 'angular-auth-oidc-client';
-import { firstValueFrom, map, of, throwError, Subject, switchMap } from 'rxjs';
+import { firstValueFrom, map, of, throwError, Subject, switchMap, Observable } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash, generateKeyPairSync, sign, webcrypto } from 'node:crypto';
 import { inspect } from 'node:util';
 
 import { AuthSecurityStorage } from './auth-security-storage';
+import { SplitStore } from './split-store.mjs';
 import { IntegratedRefreshExperiment } from './refresh-integration.experimental';
 import { RefreshCoordinator } from './refresh-coordinator.experimental';
 import { RefreshSessionExperiment } from './refresh-session.experimental';
@@ -462,6 +463,8 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     refreshResponse.complete();
     expect(await pending).toBe('errore');
     expect(storage.isQuarantined).toBe(true);
+    expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+    expect(flow.status).toBe('callback-error');
     expect(await flow.getAccessToken()).toBe('');
     expect(await firstValueFrom(oidc.getAccessToken('test'))).toBe('');
     expect(await firstValueFrom(oidc.getRefreshToken('test'))).toBe('');
@@ -495,6 +498,8 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     refreshResponse.complete();
     expect(emitted).toBe(false);
     expect(storage.isQuarantined).toBe(true);
+    expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+    expect(flow.status).toBe('callback-error');
     expect(await flow.getAccessToken()).toBe('');
     expect(await firstValueFrom(oidc.getAccessToken('test'))).toBe('');
     expect(await firstValueFrom(oidc.getRefreshToken('test'))).toBe('');
@@ -1139,4 +1144,157 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
       expect(await firstValueFrom(oidc.getAccessToken('test'))).toBe('');
     },
   );
+  it('composizione con libreria reale: teardown simulato fallito dopo risposta nega token', async () => {
+    const { flow, oidc, storage, refreshResponse } = await setup(false, true, true);
+    await flow.initialize();
+    let elapsed = 0;
+    const anchor = { wallMs: 1_700_000_000_000, monotonicMs: 1000 };
+    const now = () => ({
+      wallMs: anchor.wallMs + elapsed,
+      monotonicMs: anchor.monotonicMs + elapsed,
+    });
+    const teardown = vi.fn(() => {
+      throw new Error('teardown-fittizio');
+    });
+    const refresh = () =>
+      new Observable<unknown>((subscriber) => {
+        const inner = oidc
+          .forceRefreshSession(undefined, 'test')
+          .pipe(
+            switchMap((result) =>
+              result.isAuthenticated ? oidc.getAuthenticationResult('test') : of(null),
+            ),
+            map((result) => result?.expires_in),
+          )
+          .subscribe(subscriber);
+        return () => {
+          inner.unsubscribe();
+          teardown();
+        };
+      });
+    const session = new IntegratedRefreshExperiment(
+      now,
+      refresh,
+      () => flow.getAccessToken(),
+      () => storage.quarantine(),
+      1000,
+    );
+    session.start(300, anchor);
+    elapsed = 270_000;
+    session.recheck();
+    refreshResponse.next(
+      new HttpResponse({
+        status: 200,
+        url: `${issuer}/token`,
+        body: {
+          access_token: 'accesso-rinnovato-fittizio',
+          refresh_token: 'refresh-rinnovato-fittizio',
+          token_type: 'Bearer',
+          expires_in: 300,
+        },
+      }),
+    );
+    refreshResponse.complete();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(teardown).toHaveBeenCalledOnce();
+    expect(storage.isQuarantined).toBe(true);
+    expect(await session.getAccessToken()).toBe('');
+    expect(await firstValueFrom(oidc.getAccessToken('test'))).toBe('');
+  });
+  it('candidata: scrittura reset finale della libreria reale che fallisce nega la sessione', async () => {
+    const { flow, oidc, storage, refreshResponse, setElapsed } = await setup(
+      false,
+      true,
+      true,
+      false,
+      true,
+    );
+    await flow.initialize();
+    const originalWrite = SplitStore.prototype.write;
+    const originalRemove = Storage.prototype.removeItem;
+    let inFinalReset = false;
+    let failures = 0;
+    vi.spyOn(SplitStore.prototype, 'write').mockImplementation(function (
+      this: SplitStore,
+      key,
+      value,
+    ) {
+      inFinalReset = JSON.parse(value).storageSilentRenewRunning === '';
+      try {
+        return originalWrite.call(this, key, value);
+      } finally {
+        inFinalReset = false;
+      }
+    });
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (this: Storage, key) {
+      if (inFinalReset) {
+        failures++;
+        throw new DOMException('errore-teardown-storage-fittizio', 'SecurityError');
+      }
+      return originalRemove.call(this, key);
+    });
+    setElapsed(270_000);
+    expect(await flow.getAccessToken()).toBe('');
+    refreshResponse.next(
+      new HttpResponse({
+        status: 200,
+        url: `${issuer}/token`,
+        body: {
+          access_token: 'accesso-rinnovato-fittizio',
+          refresh_token: 'refresh-rinnovato-fittizio',
+          token_type: 'Bearer',
+          expires_in: 300,
+        },
+      }),
+    );
+    refreshResponse.complete();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(failures).toBeGreaterThan(0);
+    expect(storage.isQuarantined).toBe(true);
+    expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+    expect(flow.status).toBe('callback-error');
+    expect(await flow.getAccessToken()).toBe('');
+    expect(await firstValueFrom(oidc.getAccessToken('test'))).toBe('');
+  });
+  it('candidata: lettura storage fallita nel reset finale della libreria nega sessione', async () => {
+    const { flow, oidc, storage, refreshResponse, setElapsed } = await setup(
+      false,
+      true,
+      true,
+      false,
+      true,
+    );
+    await flow.initialize();
+    const originalGet = Storage.prototype.getItem;
+    let failures = 0;
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key) {
+      if (new Error().stack?.includes('resetSilentRenewRunning')) {
+        failures++;
+        throw new DOMException('lettura-fittizia', 'SecurityError');
+      }
+      return originalGet.call(this, key);
+    });
+    setElapsed(270_000);
+    expect(await flow.getAccessToken()).toBe('');
+    refreshResponse.next(
+      new HttpResponse({
+        status: 200,
+        url: `${issuer}/token`,
+        body: {
+          access_token: 'accesso-rinnovato-fittizio',
+          refresh_token: 'refresh-rinnovato-fittizio',
+          token_type: 'Bearer',
+          expires_in: 300,
+        },
+      }),
+    );
+    refreshResponse.complete();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(failures).toBeGreaterThan(0);
+    expect(storage.isQuarantined).toBe(true);
+    expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+    expect(flow.status).toBe('callback-error');
+    expect(await flow.getAccessToken()).toBe('');
+    expect(await firstValueFrom(oidc.getAccessToken('test'))).toBe('');
+  });
 });

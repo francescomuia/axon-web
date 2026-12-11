@@ -116,18 +116,28 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     const refreshResponse = new Subject<HttpResponse<unknown>>();
     const refreshResponses = [refreshResponse];
     let refreshNumber = 0;
+    let failDiscovery = false;
     const backend = {
       handle(req: HttpRequest<unknown>) {
         requests.push(`${req.method} ${req.url}`);
         let body: unknown;
-        if (req.method === 'GET' && req.url === `${issuer}/.well-known/openid-configuration`)
+        if (req.method === 'GET' && req.url === `${issuer}/.well-known/openid-configuration`) {
+          if (failDiscovery)
+            return throwError(
+              () =>
+                new HttpErrorResponse({
+                  status: 0,
+                  statusText: 'offline',
+                  error: new ProgressEvent('error'),
+                }),
+            );
           body = {
             issuer,
             authorization_endpoint: `${issuer}/authorize`,
             token_endpoint: `${issuer}/token`,
             jwks_uri: `${issuer}/jwks`,
           };
-        else if (req.method === 'POST' && req.url === `${issuer}/token`) {
+        } else if (req.method === 'POST' && req.url === `${issuer}/token`) {
           const form = new URLSearchParams(req.body as string);
           if (form.get('grant_type') === 'refresh_token') {
             expect(form.get('refresh_token')).toBe(
@@ -219,8 +229,28 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
       refreshResponse,
       refreshResponses,
       setElapsed,
+      failDiscoveryNow: () => {
+        failDiscovery = true;
+      },
     };
   }
+  it('libreria reale: discovery offline durante refresh non ritenta il GET', async () => {
+    const { flow, oidc, requests, failDiscoveryNow } = await setup(false, true);
+    const retryGate = TestBed.inject(RefreshRetryGate);
+    await flow.initialize();
+    failDiscoveryNow();
+    await firstValueFrom(
+      oidc.forceRefreshSession(undefined, 'test').pipe(catchError((error) => of(error))),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const discoveryCalls = requests.filter(
+      (item) => item === `GET ${issuer}/.well-known/openid-configuration`,
+    ).length;
+    expect(discoveryCalls).toBe(2); // bootstrap + un solo GET nel tentativo refresh
+    expect(retryGate.rejectedDiscoveryRetries).toBe(2); // la libreria tenta due retry, entrambi bloccati prima del backend
+    expect(requests.filter((item) => item === 'refresh-observed')).toHaveLength(0);
+    expect(requests.filter((item) => item === `POST ${issuer}/token`)).toHaveLength(1); // solo code exchange
+  });
   it('libreria reale: errore rete refresh non invia il retry interno al backend', async () => {
     const { flow, oidc, requests } = await setup(false, true, false, false, false, true);
     const retryGate = TestBed.inject(RefreshRetryGate);

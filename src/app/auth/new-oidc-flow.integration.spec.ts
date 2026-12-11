@@ -675,4 +675,60 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     expect(await session.refresh()).toBe(false);
     expect(requests.filter((value) => value === 'refresh-observed')).toHaveLength(1);
   });
+  it('caratterizza la durata pubblica e la scadenza interna dopo refresh esplicito', async () => {
+    const { flow, oidc, storage, requests, refreshResponse } = await setup(false, true, true);
+    await flow.initialize();
+    const initial = await firstValueFrom(oidc.getAuthenticationResult('test'));
+    expect(initial?.expires_in).toBe(300);
+    const start = Date.now();
+    const pending = firstValueFrom(oidc.forceRefreshSession(undefined, 'test'));
+    expect(requests).toContain('refresh-observed');
+    refreshResponse.next(
+      new HttpResponse({
+        status: 200,
+        url: `${issuer}/token`,
+        body: {
+          access_token: 'accesso-nuovo-fittizio',
+          refresh_token: 'refresh-nuovo-fittizio',
+          token_type: 'Bearer',
+          expires_in: 60,
+        },
+      }),
+    );
+    refreshResponse.complete();
+    expect((await pending).isAuthenticated).toBe(true);
+    const end = Date.now();
+    const updated = await firstValueFrom(oidc.getAuthenticationResult('test'));
+    expect(updated?.expires_in).toBe(60);
+    // Il campo sottostante non è API pubblica: questo è solo un test di caratterizzazione.
+    const state = JSON.parse(storage.read('test')!);
+    expect(state.access_token_expires_at).toBeGreaterThanOrEqual(start - 1000 + 60000);
+    expect(state.access_token_expires_at).toBeLessThanOrEqual(end + 60000);
+    expect(await flow.getAccessToken()).toBe('accesso-nuovo-fittizio');
+  });
+  it('caratterizza refresh senza expires_in: la scadenza interna precedente non viene aggiornata', async () => {
+    const { flow, oidc, storage, requests, refreshResponse } = await setup(false, true, true);
+    await flow.initialize();
+    const previous = JSON.parse(storage.read('test')!).access_token_expires_at;
+    expect(typeof previous).toBe('number');
+    const pending = firstValueFrom(oidc.forceRefreshSession(undefined, 'test'));
+    expect(requests).toContain('refresh-observed');
+    refreshResponse.next(
+      new HttpResponse({
+        status: 200,
+        url: `${issuer}/token`,
+        body: {
+          access_token: 'accesso-nuovo-fittizio',
+          refresh_token: 'refresh-nuovo-fittizio',
+          token_type: 'Bearer',
+        },
+      }),
+    );
+    refreshResponse.complete();
+    expect((await pending).isAuthenticated).toBe(true);
+    expect(
+      (await firstValueFrom(oidc.getAuthenticationResult('test')))?.expires_in,
+    ).toBeUndefined();
+    expect(JSON.parse(storage.read('test')!).access_token_expires_at).toBe(previous);
+  });
 });

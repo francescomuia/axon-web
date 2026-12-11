@@ -25,7 +25,6 @@
     "@angular/platform-browser": "^22.3.0",
     "@angular/router": "^22.3.0",
     "angular-auth-oidc-client": "22.0.3",
-    "angular-oauth2-oidc": "^22.0.2",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0"
   },

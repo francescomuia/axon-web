@@ -14,6 +14,7 @@ describe('NewOidcFlowService', () => {
     getAuthorizeUrl: ReturnType<typeof vi.fn>;
     isAuthenticated$: BehaviorSubject<{ isAuthenticated: boolean }>;
     getAccessToken: ReturnType<typeof vi.fn>;
+    getAuthenticationResult: ReturnType<typeof vi.fn>;
   };
 
   let storage: {
@@ -37,6 +38,7 @@ describe('NewOidcFlowService', () => {
         isAuthenticated: false,
       }),
       getAccessToken: vi.fn().mockReturnValue(of('token-fittizio')),
+      getAuthenticationResult: vi.fn().mockReturnValue(of({ expires_in: 300 })),
     };
 
     storage = {
@@ -209,5 +211,45 @@ describe('NewOidcFlowService', () => {
     result.next('https://issuer.test/authorize');
     await first;
     expect(TestBed.inject(OIDC_NAVIGATE)).toHaveBeenCalledOnce();
+  });
+  it.each([undefined, null, 0, -1, Number.NaN, Number.POSITIVE_INFINITY, '300'])(
+    'nega il login per durata non valida %s',
+    async (duration) => {
+      window.history.replaceState(null, '', '/?code=codice-fittizio&state=stato-fittizio');
+      oidc.getAuthenticationResult.mockReturnValue(of({ expires_in: duration }));
+      const flow = TestBed.inject(NewOidcFlowService);
+      await flow.initialize();
+      expect(flow.status).toBe('callback-error');
+      expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+      expect(storage.quarantine).toHaveBeenCalledOnce();
+      expect(storage.clear).toHaveBeenCalledOnce();
+      expect(window.location.search).toBe('');
+      expect(await flow.getAccessToken()).toBe('');
+    },
+  );
+  it('nega il login quando non può leggere il risultato di autenticazione', async () => {
+    window.history.replaceState(null, '', '/?code=codice-fittizio');
+    oidc.getAuthenticationResult.mockReturnValue(throwError(() => new Error('dato-fittizio')));
+    const flow = TestBed.inject(NewOidcFlowService);
+    await flow.initialize();
+    expect(flow.status).toBe('callback-error');
+    expect(storage.quarantine).toHaveBeenCalledOnce();
+    expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+    expect(window.location.search).toBe('');
+  });
+  it('nega il callback se la sessione viene revocata durante la lettura della durata', async () => {
+    window.history.replaceState(null, '', '/?code=codice-fittizio');
+    const result = new Subject<{ expires_in: number }>();
+    oidc.getAuthenticationResult.mockReturnValue(result);
+    const flow = TestBed.inject(NewOidcFlowService);
+    const pending = flow.initialize();
+    await Promise.resolve();
+    expect(oidc.getAuthenticationResult).toHaveBeenCalledOnce();
+    oidc.isAuthenticated$.next({ isAuthenticated: false });
+    result.next({ expires_in: 300 });
+    await pending;
+    expect(flow.status).toBe('callback-error');
+    expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+    expect(await flow.getAccessToken()).toBe('');
   });
 });

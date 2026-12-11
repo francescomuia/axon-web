@@ -35,7 +35,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     sessionStorage.clear();
     window.history.replaceState(null, '', '/');
   });
-  async function setup(wrongKey = false, refresh = false, delayed = false) {
+  async function setup(wrongKey = false, refresh = false, delayed = false, missingExpiry = false) {
     Object.defineProperty(window.crypto, 'subtle', { value: webcrypto.subtle, configurable: true });
     const issued = issuerKeys();
     const jwk = wrongKey ? issuerKeys().jwk : issued.jwk;
@@ -68,7 +68,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
             id_token: issued.idToken,
             refresh_token: 'refresh-fittizio',
             token_type: 'Bearer',
-            expires_in: refresh && !delayed ? 1 : 300,
+            ...(missingExpiry ? {} : { expires_in: refresh && !delayed ? 1 : 300 }),
           };
         } else if (req.method === 'GET' && req.url === `${issuer}/jwks`) body = { keys: [jwk] };
         else return throwError(() => new Error('Richiesta non prevista'));
@@ -730,5 +730,22 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
       (await firstValueFrom(oidc.getAuthenticationResult('test')))?.expires_in,
     ).toBeUndefined();
     expect(JSON.parse(storage.read('test')!).access_token_expires_at).toBe(previous);
+  });
+  it('nega il callback firmato se il token endpoint omette la durata', async () => {
+    const { flow, oidc, storage, requests } = await setup(false, false, false, true);
+    const emissions: boolean[] = [];
+    const subscription = flow.authenticated$.subscribe((value) => emissions.push(value));
+    await flow.initialize();
+    expect(requests).toContain(`POST ${issuer}/token`);
+    expect(requests).toContain(`GET ${issuer}/jwks`);
+    expect(flow.status).toBe('callback-error');
+    expect(emissions).not.toContain(true);
+    expect(await flow.getAccessToken()).toBe('');
+    expect(storage.isQuarantined).toBe(true);
+    expect(await firstValueFrom(oidc.getAccessToken('test'))).toBe('');
+    expect(await firstValueFrom(oidc.getRefreshToken('test'))).toBe('');
+    expect(sessionStorage.getItem('axon.oidc.split-transaction.test')).toBeNull();
+    expect(window.location.search).toBe('');
+    subscription.unsubscribe();
   });
 });

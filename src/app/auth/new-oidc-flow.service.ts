@@ -82,7 +82,18 @@ export class NewOidcFlowService {
         const result = await firstValueFrom(
           this.oidc.preloadAuthWellKnownDocument().pipe(switchMap(() => this.oidc.checkAuth())),
         );
-        authenticated = result.isAuthenticated;
+        authenticated = false;
+        if (result.isAuthenticated) {
+          // L'oggetto può contenere token: leggere solo la durata, mai loggarlo.
+          const epoch = this.epoch;
+          const authResult = await firstValueFrom(this.oidc.getAuthenticationResult());
+          const duration = authResult?.expires_in;
+          authenticated =
+            epoch === this.epoch &&
+            typeof duration === 'number' &&
+            Number.isFinite(duration) &&
+            duration > 0;
+        }
       } catch {
         authenticated = false;
       } finally {

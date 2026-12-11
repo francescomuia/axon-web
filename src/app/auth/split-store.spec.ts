@@ -206,4 +206,24 @@ describe('SplitStore', () => {
       sessionStorage.removeItem(sessionKey);
     }
   });
+  it('rimuove la memoria della chiave anche se removeItem fallisce', () => {
+    storage.write(configId, JSON.stringify({ authzData: 'access-token-fittizio' }));
+
+    const removeItem = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new Error('storage non disponibile');
+    });
+
+    try {
+      expect(() => storage.remove(configId)).toThrow('storage non disponibile');
+
+      removeItem.mockRestore();
+
+      // Non c'erano dati persistiti per questa chiave: se il token fosse
+      // rimasto in memoria, read lo restituirebbe.
+      expect(storage.read(configId)).toBeNull();
+    } finally {
+      removeItem.mockRestore();
+      sessionStorage.removeItem(sessionKey);
+    }
+  });
 });

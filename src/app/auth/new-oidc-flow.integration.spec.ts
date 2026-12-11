@@ -112,6 +112,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     expect(sessionStorage.getItem('axon.oidc.split-transaction.test')).toBeNull();
     expect(requests).toContain(`GET ${issuer}/jwks`);
     expect(storage.read('test')).not.toBeNull();
+    expect(await firstValueFrom(oidc.getRefreshToken('test'))).toBe('refresh-fittizio');
   });
   it('rifiuta una chiave JWKS diversa', async () => {
     const { oidc, flow, requests } = await setup(true);
@@ -134,6 +135,9 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     expect(requests).toContain(`GET ${issuer}/jwks`);
     expect(window.location.search).toBe('');
     expect(await firstValueFrom(oidc.getAccessToken('test'))).toBe('');
+    expect(await firstValueFrom(oidc.isAuthenticated('test'))).toBe(false);
+    expect(await firstValueFrom(oidc.getIdToken('test'))).toBe('');
+    expect(await firstValueFrom(oidc.getRefreshToken('test'))).toBe('');
     // Comportamento problematico attuale, NON un criterio di sicurezza superato.
     expect((await firstValueFrom(oidc.isAuthenticated$)).isAuthenticated).toBe(true);
   });

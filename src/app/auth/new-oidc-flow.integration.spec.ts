@@ -367,4 +367,29 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     expect({ ...localStorage }).toEqual(localBefore);
     expect(sessionStorage.getItem('axon.oidc.split-transaction.test')).toBeNull();
   });
+  it('rifiuta il callback se la lettura della transazione fallisce', async () => {
+    const { flow, storage, requests } = await setup();
+    const nativeGet = Storage.prototype.getItem;
+    let failures = 0;
+    const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (
+      this: Storage,
+      key: string,
+    ) {
+      if (this === sessionStorage && key.startsWith('axon.oidc.split-transaction.')) {
+        failures++;
+        throw new DOMException('storage-fittizio', 'SecurityError');
+      }
+      return nativeGet.call(this, key);
+    });
+    await flow.initialize();
+    expect(failures).toBeGreaterThan(0);
+    expect(flow.status).toBe('callback-error');
+    expect(storage.isQuarantined).toBe(true);
+    expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+    expect(await flow.getAccessToken()).toBe('');
+    expect(window.location.search).toBe('');
+    expect(requests).not.toContain(`POST ${issuer}/token`);
+    getItem.mockRestore();
+    expect(sessionStorage.getItem('axon.oidc.split-transaction.test')).toBeNull();
+  });
 });

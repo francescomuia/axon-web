@@ -1,5 +1,5 @@
 import { Component, inject, signal } from '@angular/core';
-import { NewOidcFlowService } from '../auth/new-oidc-flow.service';
+import { OidcSessionService } from '../auth/oidc-session.service';
 
 @Component({
   selector: 'app-dev-oidc-check',
@@ -15,7 +15,7 @@ import { NewOidcFlowService } from '../auth/new-oidc-flow.service';
   `,
 })
 export class OidcCheckComponent {
-  private readonly flow = inject(NewOidcFlowService);
+  private readonly flow = inject(OidcSessionService);
   protected readonly status = signal(this.displayStatus());
   protected readonly busy = signal(false);
 

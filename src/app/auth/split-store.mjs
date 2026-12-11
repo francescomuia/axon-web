@@ -1,4 +1,4 @@
-// Experimental and coupled to angular-auth-oidc-client 22.0.3's serialized state.
+// Coupled to angular-auth-oidc-client 22.0.3's serialized state; contract tests must track library upgrades.
 // Do not use as a production security component.
 const ALLOWED = ['authNonce', 'authStateControl', 'codeVerifier', 'storageCodeFlowInProgress'];
 const PREFIX = 'axon.oidc.split-transaction.';

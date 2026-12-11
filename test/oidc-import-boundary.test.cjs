@@ -27,8 +27,8 @@ test('bootstrap, adapter, configurazione e test restano autorizzati', async () =
   for (const path of [
     'src/app/app.config.ts',
     'src/app/auth/auth-security-storage.ts',
-    'src/app/auth/new-oidc-flow.service.ts',
-    'src/app/auth/new-oidc.config.ts',
+    'src/app/auth/oidc-session.service.ts',
+    'src/app/auth/oidc.config.ts',
     'src/app/features/example.spec.ts',
   ]) {
     assert.equal(
@@ -48,7 +48,7 @@ test('le feature possono importare la facciata', async () => {
   assert.equal(
     (
       await boundaryMessages(
-        "import { NewOidcFlowService } from '../auth/new-oidc-flow.service';",
+        "import { OidcSessionService } from '../auth/oidc-session.service';",
         'src/app/features/example.ts',
       )
     ).length,

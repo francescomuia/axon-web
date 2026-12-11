@@ -1,8 +1,8 @@
 import { Observable, Subject, firstValueFrom, of, throwError } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
-import { RefreshCoordinator } from './refresh-coordinator.experimental';
-import { RefreshSessionExperiment } from './refresh-session.experimental';
-import { validatedRefreshExperiment } from './validated-refresh.experimental';
+import { RefreshCoordinator } from '../refresh-coordinator';
+import { TestRefreshSession } from './refresh-session.test-support';
+import { validateRefreshResult } from './validated-refresh.test-support';
 
 describe('validazione sperimentale durata refresh', () => {
   it.each([undefined, null, 0, -1, NaN, Infinity, '300'])(
@@ -11,14 +11,14 @@ describe('validazione sperimentale durata refresh', () => {
       const quarantine = vi.fn();
       const coordinator = new RefreshCoordinator(
         () =>
-          validatedRefreshExperiment(
+          validateRefreshResult(
             () => of(true),
             () => of({ expires_in: duration }),
           ),
         quarantine,
         1000,
       );
-      const session = new RefreshSessionExperiment(coordinator, async () => 'token-fittizio');
+      const session = new TestRefreshSession(coordinator, async () => 'token-fittizio');
       expect(await session.refresh()).toBe(false);
       expect(await session.getAccessToken()).toBe('');
       expect(await session.refresh()).toBe(false);
@@ -27,7 +27,7 @@ describe('validazione sperimentale durata refresh', () => {
   );
   it('accetta durata positiva e non mostra oggetto con token', async () => {
     const result = await firstValueFrom(
-      validatedRefreshExperiment(
+      validateRefreshResult(
         () => of(true),
         () => of({ expires_in: 120, access_token: 'token-fittizio' }),
       ),
@@ -36,14 +36,14 @@ describe('validazione sperimentale durata refresh', () => {
   });
   it('non legge risultato se refresh non autenticato', async () => {
     const read = vi.fn(() => of({ expires_in: 120 }));
-    expect(await firstValueFrom(validatedRefreshExperiment(() => of(false), read))).toBe(false);
+    expect(await firstValueFrom(validateRefreshResult(() => of(false), read))).toBe(false);
     expect(read).not.toHaveBeenCalled();
   });
   it('errore di lettura provoca revoca senza riprovare', async () => {
     const quarantine = vi.fn();
     const coordinator = new RefreshCoordinator(
       () =>
-        validatedRefreshExperiment(
+        validateRefreshResult(
           () => of(true),
           () => throwError(() => new Error('dato-fittizio')),
         ),
@@ -59,7 +59,7 @@ describe('validazione sperimentale durata refresh', () => {
     const quarantine = vi.fn();
     const coordinator = new RefreshCoordinator(
       () =>
-        validatedRefreshExperiment(
+        validateRefreshResult(
           () => of(true),
           () => duration,
         ),
@@ -78,7 +78,7 @@ describe('validazione sperimentale durata refresh', () => {
       const quarantine = vi.fn();
       const coordinator = new RefreshCoordinator(
         () =>
-          validatedRefreshExperiment(
+          validateRefreshResult(
             () => of(true),
             () => new Observable(() => undefined),
           ),

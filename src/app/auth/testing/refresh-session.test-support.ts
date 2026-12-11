@@ -1,8 +1,7 @@
-import { RefreshCoordinator } from './refresh-coordinator.experimental';
+import { RefreshCoordinator } from '../refresh-coordinator';
 
-// Esperimento non collegato all'app. Un'istanza rappresenta una sola sessione.
-// Non revoca richieste già inviate e non è un confine di sicurezza runtime.
-export class RefreshSessionExperiment {
+// Test-only helper for unit characterization; production uses RefreshSessionManager.
+export class TestRefreshSession {
   private epoch = 0;
   private renewal: Promise<boolean> | null = null;
   private revoked = false;
@@ -23,10 +22,11 @@ export class RefreshSessionExperiment {
       }
       return true;
     });
-    this.renewal = pending.finally(() => {
-      this.renewal = null;
+    const renewal = pending.finally(() => {
+      if (this.renewal === renewal) this.renewal = null;
     });
-    return this.renewal;
+    this.renewal = renewal;
+    return renewal;
   }
 
   async getAccessToken(): Promise<string> {

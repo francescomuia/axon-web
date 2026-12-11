@@ -1,6 +1,6 @@
 import { Observable, Subject, map, switchMap, of } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
-import { guardRefreshResult } from './guard-refresh-result.experimental';
+import { guardRefreshResult } from './guard-refresh-result';
 
 describe('guardia sperimentale risultato refresh', () => {
   it('accetta un valore dopo completamento e teardown sincrono', async () => {

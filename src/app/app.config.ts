@@ -11,8 +11,8 @@ import { AbstractSecurityStorage, provideAuth } from 'angular-auth-oidc-client';
 import { environment } from '../environments/environment';
 import { routes } from './app.routes';
 import { AuthSecurityStorage } from './auth/auth-security-storage';
-import { createNewOidcConfig } from './auth/new-oidc.config';
-import { NewOidcFlowService } from './auth/new-oidc-flow.service';
+import { createOidcConfig } from './auth/oidc.config';
+import { OidcSessionService } from './auth/oidc-session.service';
 import { noRefreshRetryInterceptor } from './auth/no-refresh-retry.interceptor';
 
 export const appConfig: ApplicationConfig = {
@@ -25,15 +25,15 @@ export const appConfig: ApplicationConfig = {
       ? []
       : [
           provideAuth({
-            config: createNewOidcConfig(environment, window.location.origin),
+            config: createOidcConfig(environment, window.location.origin),
           }),
           AuthSecurityStorage,
           {
             provide: AbstractSecurityStorage,
             useExisting: AuthSecurityStorage,
           },
-          NewOidcFlowService,
-          provideAppInitializer(() => inject(NewOidcFlowService).initialize()),
+          OidcSessionService,
+          provideAppInitializer(() => inject(OidcSessionService).initialize()),
         ]),
   ],
 };

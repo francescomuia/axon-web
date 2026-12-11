@@ -1,16 +1,16 @@
 import { Observable, map } from 'rxjs';
-import { guardRefreshResult } from './guard-refresh-result.experimental';
-import { type ClockSample, type LifetimeWindowExperiment } from './lifetime-window.experimental';
-import { createRefreshWindowExperiment } from './refresh-policy.experimental';
-import { RefreshCoordinator } from './refresh-coordinator.experimental';
-import { RefreshTimerExperiment } from './refresh-timer.experimental';
+import { guardRefreshResult } from './guard-refresh-result';
+import { type ClockSample, type LifetimeWindow } from './lifetime-window';
+import { createRefreshWindow } from './refresh-policy';
+import { RefreshCoordinator } from './refresh-coordinator';
+import { RefreshTimer } from './refresh-timer';
 
-// Candidata sperimentale, abilitata esclusivamente dai test. Non autorizza il deploy.
-export class IntegratedRefreshExperiment {
+// Integrated refresh session manager. Activation remains release-gated and off by default.
+export class RefreshSessionManager {
   private state: 'new' | 'active' | 'refreshing' | 'revoked' = 'new';
   private epoch = 0;
-  private window: LifetimeWindowExperiment | null = null;
-  private timer: RefreshTimerExperiment | null = null;
+  private window: LifetimeWindow | null = null;
+  private timer: RefreshTimer | null = null;
   private pendingDuration: unknown = undefined;
   private readonly coordinator: RefreshCoordinator;
 
@@ -109,14 +109,14 @@ export class IntegratedRefreshExperiment {
 
   private install(duration: unknown, anchor: ClockSample): void {
     try {
-      const window = createRefreshWindowExperiment(duration, anchor);
+      const window = createRefreshWindow(duration, anchor);
       if (window.evaluate(this.now()) !== 'valid') {
         this.revoke();
         return;
       }
       this.window = window;
       this.state = 'active';
-      const timer = new RefreshTimerExperiment(
+      const timer = new RefreshTimer(
         window,
         this.now,
         () => this.begin(),

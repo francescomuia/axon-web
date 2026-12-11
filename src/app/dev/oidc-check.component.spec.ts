@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { NewOidcFlowService } from '../auth/new-oidc-flow.service';
+import { OidcSessionService } from '../auth/oidc-session.service';
 import { OidcCheckComponent } from './oidc-check.component';
 
 describe('OidcCheckComponent', () => {
@@ -15,7 +15,7 @@ describe('OidcCheckComponent', () => {
     flow.getAccessToken.mockReset();
     TestBed.configureTestingModule({
       imports: [OidcCheckComponent],
-      providers: [{ provide: NewOidcFlowService, useValue: flow }],
+      providers: [{ provide: OidcSessionService, useValue: flow }],
     });
   });
   it('avvia il login senza mostrare dati della transazione', async () => {

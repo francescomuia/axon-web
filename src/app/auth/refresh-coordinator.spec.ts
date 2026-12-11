@@ -1,6 +1,6 @@
 import { Observable, Subject, of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { RefreshCoordinator } from './refresh-coordinator.experimental';
+import { RefreshCoordinator } from './refresh-coordinator';
 
 describe('RefreshCoordinator prototipo isolato', () => {
   afterEach(() => vi.useRealTimers());

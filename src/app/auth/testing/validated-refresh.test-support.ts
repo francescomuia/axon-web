@@ -1,9 +1,9 @@
 import { Observable, map, of, switchMap } from 'rxjs';
-import { isValidTokenLifetime } from './token-lifetime';
+import { isValidTokenLifetime } from '../token-lifetime';
 
 // Solo esperimento: non collegato all'app né sufficiente per autorizzare token.
 // Il risultato di autenticazione può contenere token: leggere solo expires_in.
-export function validatedRefreshExperiment(
+export function validateRefreshResult(
   start: () => Observable<boolean>,
   readAuthenticationResult: () => Observable<{ expires_in?: unknown } | null>,
 ): Observable<boolean> {

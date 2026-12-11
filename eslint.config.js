@@ -41,8 +41,8 @@ module.exports = defineConfig([
       '**/*.spec.ts',
       'src/app/app.config.ts',
       'src/app/auth/auth-security-storage.ts',
-      'src/app/auth/new-oidc-flow.service.ts',
-      'src/app/auth/new-oidc.config.ts',
+      'src/app/auth/oidc-session.service.ts',
+      'src/app/auth/oidc.config.ts',
     ],
     rules: {
       'no-restricted-imports': [

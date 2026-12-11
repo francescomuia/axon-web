@@ -1,7 +1,7 @@
 import { Observable, Subject } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
-import { RefreshCoordinator } from './refresh-coordinator.experimental';
-import { RefreshSessionExperiment } from './refresh-session.experimental';
+import { RefreshCoordinator } from '../refresh-coordinator';
+import { TestRefreshSession } from './refresh-session.test-support';
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -11,7 +11,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-describe('RefreshSessionExperiment', () => {
+describe('TestRefreshSession', () => {
   it('nega letture pendenti o nuove durante refresh e le consente solo dopo successo', async () => {
     const input = new Subject<boolean>();
     const oldRead = deferred<string>();
@@ -24,7 +24,7 @@ describe('RefreshSessionExperiment', () => {
       () => undefined,
       1000,
     );
-    const session = new RefreshSessionExperiment(coordinator, read);
+    const session = new TestRefreshSession(coordinator, read);
     const old = session.getAccessToken();
     const renewal = session.refresh();
     expect(await session.getAccessToken()).toBe('');
@@ -40,10 +40,7 @@ describe('RefreshSessionExperiment', () => {
     const start = vi.fn(() => input);
     const quarantine = vi.fn();
     const read = vi.fn().mockResolvedValue('token-fittizio');
-    const session = new RefreshSessionExperiment(
-      new RefreshCoordinator(start, quarantine, 1000),
-      read,
-    );
+    const session = new TestRefreshSession(new RefreshCoordinator(start, quarantine, 1000), read);
     const first = session.refresh();
     const second = session.refresh();
     expect(first).toBe(second);
@@ -58,7 +55,7 @@ describe('RefreshSessionExperiment', () => {
   it('revoca invalida una lettura pendente e un refresh tardivo', async () => {
     const input = new Subject<boolean>();
     const read = deferred<string>();
-    const session = new RefreshSessionExperiment(
+    const session = new TestRefreshSession(
       new RefreshCoordinator(
         () => input,
         () => undefined,
@@ -77,7 +74,7 @@ describe('RefreshSessionExperiment', () => {
   });
   it('errore di lettura causa revoca e non rivela il dettaglio', async () => {
     const quarantine = vi.fn();
-    const session = new RefreshSessionExperiment(
+    const session = new TestRefreshSession(
       new RefreshCoordinator(() => new Observable<boolean>(() => undefined), quarantine, 1000),
       async () => {
         throw new Error('dato-fittizio');

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createRefreshWindowExperiment } from './refresh-policy.experimental';
-import { RefreshTimerExperiment } from './refresh-timer.experimental';
+import { createRefreshWindow } from './refresh-policy';
+import { RefreshTimer } from './refresh-timer';
 
 const anchor = { wallMs: 1_700_000_000_000, monotonicMs: 1000 };
 const at = (wallElapsed: number, monoElapsed = wallElapsed) => ({
@@ -16,12 +16,7 @@ describe('timer refresh sperimentale', () => {
     const now = () => at(elapsed);
     const renew = vi.fn(),
       invalid = vi.fn();
-    const timer = new RefreshTimerExperiment(
-      createRefreshWindowExperiment(120, anchor),
-      now,
-      renew,
-      invalid,
-    );
+    const timer = new RefreshTimer(createRefreshWindow(120, anchor), now, renew, invalid);
     timer.start();
     elapsed = 95_999;
     await vi.advanceTimersByTimeAsync(95_999);
@@ -39,8 +34,8 @@ describe('timer refresh sperimentale', () => {
     let elapsed = 0;
     const renew = vi.fn(),
       invalid = vi.fn();
-    const timer = new RefreshTimerExperiment(
-      createRefreshWindowExperiment(120, anchor),
+    const timer = new RefreshTimer(
+      createRefreshWindow(120, anchor),
       () => at(elapsed),
       renew,
       invalid,
@@ -57,12 +52,7 @@ describe('timer refresh sperimentale', () => {
     let current = at(0);
     const renew = vi.fn(),
       invalid = vi.fn();
-    const timer = new RefreshTimerExperiment(
-      createRefreshWindowExperiment(120, anchor),
-      () => current,
-      renew,
-      invalid,
-    );
+    const timer = new RefreshTimer(createRefreshWindow(120, anchor), () => current, renew, invalid);
     timer.start();
     current = at(10_001, 5_000);
     timer.recheck();
@@ -75,8 +65,8 @@ describe('timer refresh sperimentale', () => {
     let elapsed = 0;
     const renew = vi.fn(),
       invalid = vi.fn();
-    const timer = new RefreshTimerExperiment(
-      createRefreshWindowExperiment(120, anchor),
+    const timer = new RefreshTimer(
+      createRefreshWindow(120, anchor),
       () => at(elapsed),
       renew,
       invalid,
@@ -94,8 +84,8 @@ describe('timer refresh sperimentale', () => {
   });
   it('errori di clock o callback rinnovo invalidano senza propagare dettagli', () => {
     const invalid = vi.fn();
-    const clockError = new RefreshTimerExperiment(
-      createRefreshWindowExperiment(120, anchor),
+    const clockError = new RefreshTimer(
+      createRefreshWindow(120, anchor),
       () => {
         throw new Error('dato-fittizio');
       },
@@ -104,8 +94,8 @@ describe('timer refresh sperimentale', () => {
     );
     clockError.start();
     expect(invalid).toHaveBeenCalledExactlyOnceWith('invalid');
-    const failedRenew = new RefreshTimerExperiment(
-      createRefreshWindowExperiment(120, anchor),
+    const failedRenew = new RefreshTimer(
+      createRefreshWindow(120, anchor),
       () => at(100_000),
       () => {
         throw new Error('dato-fittizio');
@@ -120,8 +110,8 @@ describe('timer refresh sperimentale', () => {
     let elapsed = 0;
     const renew = vi.fn(),
       invalid = vi.fn();
-    const timer = new RefreshTimerExperiment(
-      createRefreshWindowExperiment(120, anchor),
+    const timer = new RefreshTimer(
+      createRefreshWindow(120, anchor),
       () => at(elapsed),
       renew,
       invalid,
@@ -137,7 +127,7 @@ describe('timer refresh sperimentale', () => {
     expect(invalid).not.toHaveBeenCalled();
   });
   it('ritardi superiori al limite JS sono suddivisi senza overflow', () => {
-    const window = createRefreshWindowExperiment(3_000_000, anchor);
+    const window = createRefreshWindow(3_000_000, anchor);
     expect(window.timeUntilRenew(at(0))).toBe(2_147_483_647);
   });
   it('ritorno dopo la soglia ma prima della scadenza avvia una volta sola', () => {
@@ -145,8 +135,8 @@ describe('timer refresh sperimentale', () => {
     let elapsed = 0;
     const renew = vi.fn(),
       invalid = vi.fn();
-    const timer = new RefreshTimerExperiment(
-      createRefreshWindowExperiment(120, anchor),
+    const timer = new RefreshTimer(
+      createRefreshWindow(120, anchor),
       () => at(elapsed),
       renew,
       invalid,
@@ -161,8 +151,8 @@ describe('timer refresh sperimentale', () => {
   });
   it('un campione runtime nullo invalida anziché lasciare attivo il timer', () => {
     const invalid = vi.fn();
-    const timer = new RefreshTimerExperiment(
-      createRefreshWindowExperiment(120, anchor),
+    const timer = new RefreshTimer(
+      createRefreshWindow(120, anchor),
       () => null as unknown as typeof anchor,
       vi.fn(),
       invalid,

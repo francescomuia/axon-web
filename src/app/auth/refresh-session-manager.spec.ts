@@ -1,6 +1,6 @@
 import { Observable, Subject } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { IntegratedRefreshExperiment } from './refresh-integration.experimental';
+import { RefreshSessionManager } from './refresh-session-manager';
 const base = { wallMs: 1_700_000_000_000, monotonicMs: 1000 };
 const at = (elapsed: number) => ({
   wallMs: base.wallMs + elapsed,
@@ -19,7 +19,7 @@ describe('composizione sperimentale refresh', () => {
       return s;
     });
     const quarantine = vi.fn();
-    const session = new IntegratedRefreshExperiment(
+    const session = new RefreshSessionManager(
       () => at(time),
       start,
       async () => 'token-fittizio',
@@ -50,7 +50,7 @@ describe('composizione sperimentale refresh', () => {
     let time = 0;
     const subject = new Subject<unknown>();
     const quarantine = vi.fn();
-    const session = new IntegratedRefreshExperiment(
+    const session = new RefreshSessionManager(
       () => at(time),
       () => subject,
       async () => 'token-fittizio',
@@ -69,7 +69,7 @@ describe('composizione sperimentale refresh', () => {
     vi.useFakeTimers();
     let time = 0,
       resolve!: (token: string) => void;
-    const session = new IntegratedRefreshExperiment(
+    const session = new RefreshSessionManager(
       () => at(time),
       () => new Subject<unknown>(),
       () =>
@@ -92,7 +92,7 @@ describe('composizione sperimentale refresh', () => {
     let time = 0;
     const subject = new Subject<unknown>();
     const quarantine = vi.fn();
-    const session = new IntegratedRefreshExperiment(
+    const session = new RefreshSessionManager(
       () => at(time),
       () => subject,
       async () => 'token-fittizio',
@@ -112,7 +112,7 @@ describe('composizione sperimentale refresh', () => {
   it('divergenza dei clock in lettura invalida la sessione', async () => {
     let skew = 0;
     const quarantine = vi.fn();
-    const session = new IntegratedRefreshExperiment(
+    const session = new RefreshSessionManager(
       () => ({ ...at(0), wallMs: base.wallMs + skew }),
       () => new Subject<unknown>(),
       async () => 'token-fittizio',
@@ -127,7 +127,7 @@ describe('composizione sperimentale refresh', () => {
   it('durata iniziale troppo breve invalida senza avviare refresh', async () => {
     const quarantine = vi.fn();
     const start = vi.fn(() => new Subject<unknown>());
-    const session = new IntegratedRefreshExperiment(
+    const session = new RefreshSessionManager(
       () => at(0),
       start,
       async () => 'token-fittizio',
@@ -152,7 +152,7 @@ describe('composizione sperimentale refresh', () => {
           throw new Error('teardown-fittizio');
         };
       });
-    const session = new IntegratedRefreshExperiment(
+    const session = new RefreshSessionManager(
       () => at(time),
       sourceWithError,
       async () => 'token-fittizio',
@@ -175,7 +175,7 @@ describe('composizione sperimentale refresh', () => {
     const teardown = vi.fn(() => {
       throw new Error('teardown-fittizio');
     });
-    const session = new IntegratedRefreshExperiment(
+    const session = new RefreshSessionManager(
       () => at(time),
       () =>
         new Observable<unknown>((subscriber) => {

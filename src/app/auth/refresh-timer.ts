@@ -1,14 +1,14 @@
-import { LifetimeWindowExperiment, type ClockSample } from './lifetime-window.experimental';
+import { LifetimeWindow, type ClockSample } from './lifetime-window';
 
 // Sperimentale: il chiamante deve rivalutare anche su ritorno in primo piano
 // e integrare revoca/sessione; non annulla richieste già arrivate al server.
-export class RefreshTimerExperiment {
+export class RefreshTimer {
   private state: 'new' | 'running' | 'done' = 'new';
   private timer: ReturnType<typeof setTimeout> | null = null;
   private generation = 0;
 
   constructor(
-    private readonly window: LifetimeWindowExperiment,
+    private readonly window: LifetimeWindow,
     private readonly now: () => ClockSample,
     private readonly onRenew: () => void,
     private readonly onInvalid: (reason: 'invalid' | 'expired') => void,

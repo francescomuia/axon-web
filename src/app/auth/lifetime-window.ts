@@ -8,7 +8,7 @@ export interface ClockSample {
 }
 export type LifetimePhase = 'valid' | 'renew' | 'expired' | 'invalid';
 
-export class LifetimeWindowExperiment {
+export class LifetimeWindow {
   private last: ClockSample;
   private terminal: 'expired' | 'invalid' | null = null;
   private readonly durationMs: number;
@@ -29,7 +29,7 @@ export class LifetimeWindowExperiment {
       marginMs >= duration ||
       !Number.isFinite(toleranceMs) ||
       toleranceMs < 0 ||
-      !LifetimeWindowExperiment.isClockValid(anchor)
+      !LifetimeWindow.isClockValid(anchor)
     ) {
       throw new Error('Finestra temporale non valida');
     }
@@ -41,7 +41,7 @@ export class LifetimeWindowExperiment {
   evaluate(now: ClockSample): LifetimePhase {
     if (this.terminal) return this.terminal;
     if (
-      !LifetimeWindowExperiment.isClockValid(now) ||
+      !LifetimeWindow.isClockValid(now) ||
       now.wallMs < this.last.wallMs ||
       now.monotonicMs < this.last.monotonicMs
     )

@@ -30,16 +30,16 @@ import { inspect } from 'node:util';
 import { AuthSecurityStorage } from './auth-security-storage';
 import { noRefreshRetryInterceptor, RefreshRetryGate } from './no-refresh-retry.interceptor';
 import { SplitStore } from './split-store.mjs';
-import { IntegratedRefreshExperiment } from './refresh-integration.experimental';
-import { RefreshCoordinator } from './refresh-coordinator.experimental';
-import { RefreshSessionExperiment } from './refresh-session.experimental';
-import { validatedRefreshExperiment } from './validated-refresh.experimental';
+import { RefreshSessionManager } from './refresh-session-manager';
+import { RefreshCoordinator } from './refresh-coordinator';
+import { TestRefreshSession } from './testing/refresh-session.test-support';
+import { validateRefreshResult } from './testing/validated-refresh.test-support';
 import {
-  NewOidcFlowService,
+  OidcSessionService,
   OIDC_NAVIGATE,
-  EXPERIMENTAL_REFRESH,
+  OIDC_REFRESH_ENABLED,
   REFRESH_CLOCK,
-} from './new-oidc-flow.service';
+} from './oidc-session.service';
 
 const issuer = 'http://issuer.test';
 const state = 'stato-fittizio';
@@ -54,7 +54,7 @@ function issuerKeys() {
   return { jwk, idToken };
 }
 
-describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
+describe('OidcSessionService con libreria reale (caratterizzazione)', () => {
   it('blocca in rete il retry del refresh interno della libreria dopo errore', async () => {
     const { provideHttpClient, withInterceptors, HttpClient } =
       await import('@angular/common/http');
@@ -198,8 +198,8 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
         }),
         AuthSecurityStorage,
         { provide: AbstractSecurityStorage, useExisting: AuthSecurityStorage },
-        NewOidcFlowService,
-        { provide: EXPERIMENTAL_REFRESH, useValue: enabled },
+        OidcSessionService,
+        { provide: OIDC_REFRESH_ENABLED, useValue: enabled },
         {
           provide: REFRESH_CLOCK,
           useValue: () => ({ wallMs: 1_700_000_000_000 + elapsed, monotonicMs: 1000 + elapsed }),
@@ -209,7 +209,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     });
     const storage = TestBed.inject(AuthSecurityStorage);
     const oidc = TestBed.inject(OidcSecurityService);
-    const flow = TestBed.inject(NewOidcFlowService);
+    const flow = TestBed.inject(OidcSessionService);
     storage.write(
       'test',
       JSON.stringify({
@@ -786,7 +786,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
       () => storage.quarantine(),
       1000,
     );
-    const session = new RefreshSessionExperiment(coordinator, () => flow.getAccessToken());
+    const session = new TestRefreshSession(coordinator, () => flow.getAccessToken());
     expect(await session.getAccessToken()).toBe('accesso-fittizio');
     const pending = session.refresh();
     expect(requests).toContain('refresh-observed');
@@ -817,7 +817,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
       () => storage.quarantine(),
       1000,
     );
-    const session = new RefreshSessionExperiment(coordinator, () => flow.getAccessToken());
+    const session = new TestRefreshSession(coordinator, () => flow.getAccessToken());
     const pending = session.refresh();
     expect(requests).toContain('refresh-observed');
     refreshResponse.error(new Error('errore-fittizio'));
@@ -907,7 +907,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
       await flow.initialize();
       const coordinator = new RefreshCoordinator(
         () =>
-          validatedRefreshExperiment(
+          validateRefreshResult(
             () =>
               oidc
                 .forceRefreshSession(undefined, 'test')
@@ -917,7 +917,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
         () => storage.quarantine(),
         1000,
       );
-      const session = new RefreshSessionExperiment(coordinator, () => flow.getAccessToken());
+      const session = new TestRefreshSession(coordinator, () => flow.getAccessToken());
       const pending = session.refresh();
       expect(requests).toContain('refresh-observed');
       refreshResponse.next(
@@ -961,7 +961,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
         map((result) => result?.expires_in),
       ),
     );
-    const session = new IntegratedRefreshExperiment(
+    const session = new RefreshSessionManager(
       now,
       refresh,
       () => flow.getAccessToken(),
@@ -1010,7 +1010,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
         map((result) => result?.expires_in),
       ),
     );
-    const session = new IntegratedRefreshExperiment(
+    const session = new RefreshSessionManager(
       now,
       refresh,
       () => flow.getAccessToken(),
@@ -1279,7 +1279,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
           teardown();
         };
       });
-    const session = new IntegratedRefreshExperiment(
+    const session = new RefreshSessionManager(
       now,
       refresh,
       () => flow.getAccessToken(),

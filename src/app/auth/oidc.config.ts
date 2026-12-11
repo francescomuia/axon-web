@@ -2,7 +2,7 @@ import { LogLevel, type OpenIdConfiguration } from 'angular-auth-oidc-client';
 
 import type { Environment } from '../../environments/environment.types';
 
-export function createNewOidcConfig(environment: Environment, origin: string): OpenIdConfiguration {
+export function createOidcConfig(environment: Environment, origin: string): OpenIdConfiguration {
   if (environment.mode === 'mock' || environment.oidc === null) {
     throw new Error('Configurazione OIDC non disponibile in modalità mock');
   }

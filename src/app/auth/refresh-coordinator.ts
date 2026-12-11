@@ -1,7 +1,6 @@
 import { Observable, Subscriber } from 'rxjs';
 
-// Prototipo non collegato all'app: non usare come confine di sicurezza runtime.
-// Una richiesta già arrivata al server non può essere revocata da questo codice.
+// Serializes refresh operations and rejects stale results. An in-flight server request cannot be revoked.
 interface Operation {
   result: Promise<boolean>;
   resolve: (value: boolean) => void;

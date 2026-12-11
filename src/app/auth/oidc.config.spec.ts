@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { LogLevel } from 'angular-auth-oidc-client';
 
 import type { Environment } from '../../environments/environment.types';
-import { createNewOidcConfig } from './new-oidc.config';
+import { createOidcConfig } from './oidc.config';
 
-describe('createNewOidcConfig', () => {
+describe('createOidcConfig', () => {
   const integrated: Environment = {
     mode: 'integrated',
     oidc: {
@@ -24,7 +24,7 @@ describe('createNewOidcConfig', () => {
   };
 
   it('configura code flow e refresh token per la modalità integrata', () => {
-    const config = createNewOidcConfig(integrated, 'http://localhost:4200');
+    const config = createOidcConfig(integrated, 'http://localhost:4200');
 
     expect(config).toMatchObject({
       configId: 'axon-web',
@@ -41,7 +41,7 @@ describe('createNewOidcConfig', () => {
   });
 
   it('accetta la configurazione di produzione con HTTPS', () => {
-    const config = createNewOidcConfig(production, 'https://app.example.test');
+    const config = createOidcConfig(production, 'https://app.example.test');
 
     expect(config.authority).toBe('https://auth.axon.fmuiapps.com/realms/axon');
     expect(config.redirectUrl).toBe('https://app.example.test/');
@@ -49,9 +49,7 @@ describe('createNewOidcConfig', () => {
   });
 
   it('rifiuta la configurazione mock', () => {
-    expect(() =>
-      createNewOidcConfig({ mode: 'mock', oidc: null }, 'http://localhost:4200'),
-    ).toThrow();
+    expect(() => createOidcConfig({ mode: 'mock', oidc: null }, 'http://localhost:4200')).toThrow();
   });
 
   it('rifiuta un issuer HTTP in produzione', () => {
@@ -60,10 +58,10 @@ describe('createNewOidcConfig', () => {
       oidc: { ...production.oidc!, issuer: 'http://auth.example.test/realms/axon' },
     };
 
-    expect(() => createNewOidcConfig(insecure, 'https://app.example.test')).toThrow();
+    expect(() => createOidcConfig(insecure, 'https://app.example.test')).toThrow();
   });
 
   it('rifiuta un redirect HTTP in produzione', () => {
-    expect(() => createNewOidcConfig(production, 'http://app.example.test')).toThrow();
+    expect(() => createOidcConfig(production, 'http://app.example.test')).toThrow();
   });
 });

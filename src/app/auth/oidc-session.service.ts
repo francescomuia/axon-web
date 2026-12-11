@@ -4,16 +4,16 @@ import { OidcSecurityService } from 'angular-auth-oidc-client';
 import { BehaviorSubject, firstValueFrom, switchMap, map, of } from 'rxjs';
 import { AuthSecurityStorage } from './auth-security-storage';
 import { isValidTokenLifetime } from './token-lifetime';
-import { IntegratedRefreshExperiment } from './refresh-integration.experimental';
-import { type ClockSample } from './lifetime-window.experimental';
+import { RefreshSessionManager } from './refresh-session-manager';
+import { type ClockSample } from './lifetime-window';
 import { RefreshRetryGate } from './no-refresh-retry.interceptor';
 
 export const OIDC_NAVIGATE = new InjectionToken<(url: string) => void>('OIDC_NAVIGATE', {
   providedIn: 'root',
   factory: () => (url) => window.location.assign(url),
 });
-// Solo per test di integrazione: nessun provider applicativo abilita il refresh.
-export const EXPERIMENTAL_REFRESH = new InjectionToken<boolean>('EXPERIMENTAL_REFRESH', {
+// Release gate: remains false by default until explicit rollout approval.
+export const OIDC_REFRESH_ENABLED = new InjectionToken<boolean>('OIDC_REFRESH_ENABLED', {
   providedIn: 'root',
   factory: () => false,
 });
@@ -21,18 +21,18 @@ export const REFRESH_CLOCK = new InjectionToken<() => ClockSample>('REFRESH_CLOC
   providedIn: 'root',
   factory: () => () => ({ wallMs: Date.now(), monotonicMs: performance.now() }),
 });
-export type NewOidcFlowStatus = 'idle' | 'authenticated' | 'callback-error';
+export type OidcSessionStatus = 'idle' | 'authenticated' | 'callback-error';
 @Injectable()
-export class NewOidcFlowService {
-  status: NewOidcFlowStatus = 'idle';
+export class OidcSessionService {
+  status: OidcSessionStatus = 'idle';
   private readonly oidc = inject(OidcSecurityService);
   private readonly storage = inject(AuthSecurityStorage);
   private readonly navigate = inject(OIDC_NAVIGATE);
   private readonly destroyRef = inject(DestroyRef);
-  private readonly refreshEnabled = inject(EXPERIMENTAL_REFRESH);
+  private readonly refreshEnabled = inject(OIDC_REFRESH_ENABLED);
   private readonly clock = inject(REFRESH_CLOCK);
   private readonly refreshRetryGate = inject(RefreshRetryGate);
-  private refreshSession: IntegratedRefreshExperiment | null = null;
+  private refreshSession: RefreshSessionManager | null = null;
   private readonly authenticatedState = new BehaviorSubject(false);
   // Informazione UI: guard e interceptor devono usare getAccessToken(),
   // che ricontrolla scadenza e stato prima di concedere un token.
@@ -155,7 +155,7 @@ export class NewOidcFlowService {
             this.failClosed();
             return;
           }
-          const session = new IntegratedRefreshExperiment(
+          const session = new RefreshSessionManager(
             this.clock,
             () =>
               this.oidc.forceRefreshSession().pipe(

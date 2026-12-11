@@ -1,13 +1,24 @@
 import { DestroyRef, inject, Injectable, InjectionToken } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { OidcSecurityService } from 'angular-auth-oidc-client';
-import { BehaviorSubject, firstValueFrom, switchMap } from 'rxjs';
+import { BehaviorSubject, firstValueFrom, switchMap, map, of } from 'rxjs';
 import { AuthSecurityStorage } from './auth-security-storage';
 import { isValidTokenLifetime } from './token-lifetime';
+import { IntegratedRefreshExperiment } from './refresh-integration.experimental';
+import { type ClockSample } from './lifetime-window.experimental';
 
 export const OIDC_NAVIGATE = new InjectionToken<(url: string) => void>('OIDC_NAVIGATE', {
   providedIn: 'root',
   factory: () => (url) => window.location.assign(url),
+});
+// Solo per test di integrazione: nessun provider applicativo abilita il refresh.
+export const EXPERIMENTAL_REFRESH = new InjectionToken<boolean>('EXPERIMENTAL_REFRESH', {
+  providedIn: 'root',
+  factory: () => false,
+});
+export const REFRESH_CLOCK = new InjectionToken<() => ClockSample>('REFRESH_CLOCK', {
+  providedIn: 'root',
+  factory: () => () => ({ wallMs: Date.now(), monotonicMs: performance.now() }),
 });
 export type NewOidcFlowStatus = 'idle' | 'authenticated' | 'callback-error';
 @Injectable()
@@ -17,6 +28,9 @@ export class NewOidcFlowService {
   private readonly storage = inject(AuthSecurityStorage);
   private readonly navigate = inject(OIDC_NAVIGATE);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly refreshEnabled = inject(EXPERIMENTAL_REFRESH);
+  private readonly clock = inject(REFRESH_CLOCK);
+  private refreshSession: IntegratedRefreshExperiment | null = null;
   private readonly authenticatedState = new BehaviorSubject(false);
   // Informazione UI: guard e interceptor devono usare getAccessToken(),
   // che ricontrolla scadenza e stato prima di concedere un token.
@@ -24,6 +38,19 @@ export class NewOidcFlowService {
   private epoch = 0;
   private busy = false;
   constructor() {
+    const recheck = () => this.refreshSession?.recheck();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') recheck();
+    };
+    if (this.refreshEnabled) {
+      document.addEventListener('visibilitychange', onVisibility);
+      window.addEventListener('pageshow', recheck);
+    }
+    this.destroyRef.onDestroy(() => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pageshow', recheck);
+      this.revoke();
+    });
     this.oidc.isAuthenticated$.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (result) => {
         if (!result.isAuthenticated) this.revoke();
@@ -32,6 +59,9 @@ export class NewOidcFlowService {
     });
   }
   private revoke(): void {
+    const session = this.refreshSession;
+    this.refreshSession = null;
+    session?.revoke();
     this.epoch++;
     this.authenticatedState.next(false);
     if (this.status === 'authenticated') this.status = 'idle';
@@ -43,6 +73,10 @@ export class NewOidcFlowService {
   }
   async getAccessToken(): Promise<string> {
     if (!this.authenticatedState.value || this.storage.isQuarantined || this.busy) return '';
+    if (this.refreshEnabled) return this.refreshSession?.getAccessToken() ?? '';
+    return this.readAccessToken();
+  }
+  private async readAccessToken(): Promise<string> {
     const epoch = this.epoch;
     try {
       const result = await firstValueFrom(this.oidc.checkAuth());
@@ -79,7 +113,10 @@ export class NewOidcFlowService {
         return;
       }
       let authenticated: boolean;
+      let duration: unknown;
+      let anchor: ClockSample | undefined;
       try {
+        if (this.refreshEnabled) anchor = this.clock();
         const result = await firstValueFrom(
           this.oidc.preloadAuthWellKnownDocument().pipe(switchMap(() => this.oidc.checkAuth())),
         );
@@ -88,7 +125,7 @@ export class NewOidcFlowService {
           // L'oggetto può contenere token: leggere solo la durata, mai loggarlo.
           const epoch = this.epoch;
           const authResult = await firstValueFrom(this.oidc.getAuthenticationResult());
-          const duration = authResult?.expires_in;
+          duration = authResult?.expires_in;
           authenticated = epoch === this.epoch && isValidTokenLifetime(duration);
         }
       } catch {
@@ -103,6 +140,32 @@ export class NewOidcFlowService {
         }
       }
       if (authenticated && !this.storage.isQuarantined) {
+        if (this.refreshEnabled && anchor) {
+          const session = new IntegratedRefreshExperiment(
+            this.clock,
+            () =>
+              this.oidc.forceRefreshSession().pipe(
+                switchMap((result) =>
+                  result.isAuthenticated ? this.oidc.getAuthenticationResult() : of(null),
+                ),
+                map((result) => result?.expires_in),
+              ),
+            () => this.readAccessToken(),
+            () => this.storage.quarantine(),
+            10_000,
+            () => {
+              this.epoch++;
+              this.authenticatedState.next(false);
+              this.status = 'callback-error';
+            },
+          );
+          this.refreshSession = session;
+          session.start(duration, anchor);
+          if (!session.isActive) {
+            session.revoke();
+            return;
+          }
+        }
         this.status = 'authenticated';
         this.authenticatedState.next(true);
         return;

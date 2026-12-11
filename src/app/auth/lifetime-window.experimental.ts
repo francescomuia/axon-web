@@ -61,6 +61,18 @@ export class LifetimeWindowExperiment {
     return 'valid';
   }
 
+  // Valido solo finché il chiamante usa questo stesso campione per evaluate.
+  // Capped per non superare il limite tipico dei timer JavaScript.
+  timeUntilRenew(now: ClockSample): number | null {
+    if (this.evaluate(now) !== 'valid') return null;
+    const elapsed = Math.max(
+      now.wallMs - this.anchor.wallMs,
+      now.monotonicMs - this.anchor.monotonicMs,
+    );
+    const remaining = this.durationMs - this.marginMs - elapsed;
+    return Math.min(2_147_483_647, Math.max(1, Math.ceil(remaining)));
+  }
+
   private fail(phase: 'expired' | 'invalid'): LifetimePhase {
     this.terminal = phase;
     return phase;
@@ -68,6 +80,8 @@ export class LifetimeWindowExperiment {
 
   private static isClockValid(value: ClockSample): boolean {
     return (
+      value != null &&
+      typeof value === 'object' &&
       Number.isFinite(value.wallMs) &&
       Number.isFinite(value.monotonicMs) &&
       Math.abs(value.wallMs) <= Number.MAX_SAFE_INTEGER &&

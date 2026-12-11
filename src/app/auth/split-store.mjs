@@ -51,6 +51,9 @@ export class SplitStore {
     else this.session.removeItem(PREFIX + key);
     this.memory.set(key, memory);
   }
+  discardMemory() {
+    this.memory.clear();
+  }
   remove(key) {
     try {
       this.session.removeItem(PREFIX + key);

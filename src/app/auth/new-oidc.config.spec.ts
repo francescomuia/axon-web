@@ -33,7 +33,7 @@ describe('createNewOidcConfig', () => {
       clientId: 'axon-web-dev',
       responseType: 'code',
       scope: 'openid profile email',
-      silentRenew: true,
+      silentRenew: false,
       useRefreshToken: true,
       triggerAuthorizationResultEvent: true,
       logLevel: LogLevel.None,

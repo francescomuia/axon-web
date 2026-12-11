@@ -1,21 +1,26 @@
 import { TestBed } from '@angular/core/testing';
 import { OidcSecurityService } from 'angular-auth-oidc-client';
-import { of, throwError } from 'rxjs';
+import { BehaviorSubject, Subject, firstValueFrom, of, throwError } from 'rxjs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthSecurityStorage } from './auth-security-storage';
-import { NewOidcFlowService } from './new-oidc-flow.service';
+import { NewOidcFlowService, OIDC_NAVIGATE } from './new-oidc-flow.service';
 
 describe('NewOidcFlowService', () => {
   let oidc: {
     preloadAuthWellKnownDocument: ReturnType<typeof vi.fn>;
     checkAuth: ReturnType<typeof vi.fn>;
     authorize: ReturnType<typeof vi.fn>;
+    getAuthorizeUrl: ReturnType<typeof vi.fn>;
+    isAuthenticated$: BehaviorSubject<{ isAuthenticated: boolean }>;
+    getAccessToken: ReturnType<typeof vi.fn>;
   };
 
   let storage: {
     clear: ReturnType<typeof vi.fn>;
     clearTransaction: ReturnType<typeof vi.fn>;
+    quarantine: ReturnType<typeof vi.fn>;
+    isQuarantined: boolean;
   };
 
   beforeEach(() => {
@@ -23,18 +28,28 @@ describe('NewOidcFlowService', () => {
 
     oidc = {
       preloadAuthWellKnownDocument: vi.fn().mockReturnValue(of({})),
-      checkAuth: vi.fn().mockReturnValue(of({ isAuthenticated: true })),
+      checkAuth: vi
+        .fn()
+        .mockReturnValue(of({ isAuthenticated: true, accessToken: 'token-fittizio' })),
+      getAuthorizeUrl: vi.fn().mockReturnValue(of('https://issuer.test/authorize')),
       authorize: vi.fn(),
+      isAuthenticated$: new BehaviorSubject<{ isAuthenticated: boolean }>({
+        isAuthenticated: false,
+      }),
+      getAccessToken: vi.fn().mockReturnValue(of('token-fittizio')),
     };
 
     storage = {
       clear: vi.fn(),
       clearTransaction: vi.fn(),
+      quarantine: vi.fn(),
+      isQuarantined: false,
     };
 
     TestBed.configureTestingModule({
       providers: [
         NewOidcFlowService,
+        { provide: OIDC_NAVIGATE, useValue: vi.fn() },
         { provide: OidcSecurityService, useValue: oidc },
         { provide: AuthSecurityStorage, useValue: storage },
       ],
@@ -95,13 +110,14 @@ describe('NewOidcFlowService', () => {
     expect(window.location.search).toBe('');
   });
 
-  it('pulisce lo stato precedente prima di avviare il login', () => {
+  it('pulisce lo stato precedente prima di avviare il login', async () => {
     const flow = TestBed.inject(NewOidcFlowService);
 
-    flow.startLogin();
+    await flow.startLogin();
 
     expect(storage.clear).toHaveBeenCalledOnce();
-    expect(oidc.authorize).toHaveBeenCalledOnce();
+    expect(oidc.getAuthorizeUrl).toHaveBeenCalledOnce();
+    expect(TestBed.inject(OIDC_NAVIGATE)).toHaveBeenCalledOnce();
   });
 
   it('rifiuta il callback e ripulisce l’URL se la pulizia della transazione fallisce', async () => {
@@ -120,14 +136,14 @@ describe('NewOidcFlowService', () => {
     expect(window.location.search).toBe('');
   });
 
-  it('non avvia il login se lo storage non è disponibile', () => {
+  it('non avvia il login se lo storage non è disponibile', async () => {
     storage.clear.mockImplementation(() => {
       throw new Error('storage non disponibile');
     });
 
     const flow = TestBed.inject(NewOidcFlowService);
 
-    expect(() => flow.startLogin()).toThrow('Impossibile avviare il login OIDC');
+    await expect(flow.startLogin()).rejects.toThrow('Impossibile avviare il login OIDC');
     expect(flow.status).toBe('callback-error');
     expect(oidc.authorize).not.toHaveBeenCalled();
   });
@@ -143,5 +159,55 @@ describe('NewOidcFlowService', () => {
 
     expect(flow.status).toBe('callback-error');
     expect(oidc.checkAuth).not.toHaveBeenCalled();
+  });
+  it('revoca la sessione quando la libreria segnala logout', async () => {
+    window.history.replaceState(null, '', '/?code=codice-fittizio');
+    const flow = TestBed.inject(NewOidcFlowService);
+    await flow.initialize();
+    expect(await firstValueFrom(flow.authenticated$)).toBe(true);
+    expect(await flow.getAccessToken()).toBe('token-fittizio');
+    oidc.isAuthenticated$.next({ isAuthenticated: false });
+    expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+    expect(await flow.getAccessToken()).toBe('');
+  });
+  it('nega una lettura token in corso quando la sessione viene revocata', async () => {
+    window.history.replaceState(null, '', '/?code=codice-fittizio');
+    const result = new Subject<{ isAuthenticated: boolean; accessToken: string }>();
+    const flow = TestBed.inject(NewOidcFlowService);
+    await flow.initialize();
+    oidc.checkAuth.mockReturnValue(result);
+    const pending = flow.getAccessToken();
+    oidc.isAuthenticated$.next({ isAuthenticated: false });
+    result.next({ isAuthenticated: true, accessToken: 'token-fittizio' });
+    expect(await pending).toBe('');
+  });
+  it('gestisce un errore asincrono di getAuthorizeUrl senza navigare', async () => {
+    const result = new Subject<string>();
+    oidc.getAuthorizeUrl.mockReturnValue(result);
+    const flow = TestBed.inject(NewOidcFlowService);
+    const pending = flow.startLogin();
+    result.error(new Error('errore-fittizio'));
+    await expect(pending).rejects.toThrow('Impossibile avviare il login OIDC');
+    expect(storage.quarantine).toHaveBeenCalled();
+    expect(TestBed.inject(OIDC_NAVIGATE)).not.toHaveBeenCalled();
+    expect(flow.status).toBe('callback-error');
+  });
+  it('nega il token se checkAuth rileva scadenza', async () => {
+    window.history.replaceState(null, '', '/?code=codice-fittizio');
+    const flow = TestBed.inject(NewOidcFlowService);
+    await flow.initialize();
+    oidc.checkAuth.mockReturnValue(of({ isAuthenticated: false, accessToken: '' }));
+    expect(await flow.getAccessToken()).toBe('');
+    expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+  });
+  it('rifiuta un secondo login durante il primo', async () => {
+    const result = new Subject<string>();
+    oidc.getAuthorizeUrl.mockReturnValue(result);
+    const flow = TestBed.inject(NewOidcFlowService);
+    const first = flow.startLogin();
+    await expect(flow.startLogin()).rejects.toThrow('Operazione OIDC già in corso');
+    result.next('https://issuer.test/authorize');
+    await first;
+    expect(TestBed.inject(OIDC_NAVIGATE)).toHaveBeenCalledOnce();
   });
 });

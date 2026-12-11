@@ -24,7 +24,7 @@ export function createNewOidcConfig(environment: Environment, origin: string): O
     clientId: environment.oidc.clientId,
     responseType: 'code',
     scope: 'openid profile email',
-    silentRenew: true,
+    silentRenew: false,
     useRefreshToken: true,
     disableRefreshTokenOfflineAccessScopeWarning: true,
     triggerAuthorizationResultEvent: true,

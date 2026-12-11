@@ -8,10 +8,10 @@ import {
 } from 'angular-auth-oidc-client';
 import { firstValueFrom, of, throwError } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { generateKeyPairSync, sign, webcrypto } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign, webcrypto } from 'node:crypto';
 
 import { AuthSecurityStorage } from './auth-security-storage';
-import { NewOidcFlowService } from './new-oidc-flow.service';
+import { NewOidcFlowService, OIDC_NAVIGATE } from './new-oidc-flow.service';
 
 const issuer = 'http://issuer.test';
 const state = 'stato-fittizio';
@@ -37,6 +37,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     const issued = issuerKeys();
     const jwk = wrongKey ? issuerKeys().jwk : issued.jwk;
     const requests: string[] = [];
+    const navigate = vi.fn();
     const backend = {
       handle(req: HttpRequest<unknown>) {
         requests.push(`${req.method} ${req.url}`);
@@ -83,7 +84,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
             logLevel: LogLevel.None,
             triggerAuthorizationResultEvent: true,
             autoUserInfo: false,
-            silentRenew: refresh,
+            silentRenew: false,
             useRefreshToken: refresh,
             tokenRefreshInSeconds: 1,
           },
@@ -91,6 +92,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
         AuthSecurityStorage,
         { provide: AbstractSecurityStorage, useExisting: AuthSecurityStorage },
         NewOidcFlowService,
+        { provide: OIDC_NAVIGATE, useValue: navigate },
       ],
     });
     const storage = TestBed.inject(AuthSecurityStorage);
@@ -106,11 +108,13 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
       }),
     );
     window.history.replaceState(null, '', `/?code=codice-fittizio&state=${state}`);
-    return { storage, oidc, flow, requests };
+    return { storage, oidc, flow, requests, navigate };
   }
   it('accetta il callback firmato e pulisce transazione e URL', async () => {
     const { storage, oidc, flow, requests } = await setup();
     await flow.initialize();
+    expect(await firstValueFrom(flow.authenticated$)).toBe(true);
+    expect(await flow.getAccessToken()).toBe('accesso-fittizio');
     expect(flow.status).toBe('authenticated');
     expect((await firstValueFrom(oidc.isAuthenticated$)).isAuthenticated).toBe(true);
     expect(await firstValueFrom(oidc.getAccessToken('test'))).toBe('accesso-fittizio');
@@ -132,10 +136,16 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
   });
   it('caratterizza lo stato non invalidato quando la pulizia fallisce', async () => {
     const { storage, oidc, flow, requests } = await setup();
+    const emissions: boolean[] = [];
+    const subscription = flow.authenticated$.subscribe((value) => emissions.push(value));
     vi.spyOn(storage, 'clearTransaction').mockImplementation(() => {
       throw new Error('errore-fittizio');
     });
     await flow.initialize();
+    expect(emissions).not.toContain(true);
+    expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+    expect(await flow.getAccessToken()).toBe('');
+    subscription.unsubscribe();
     expect(flow.status).toBe('callback-error');
     expect(requests).toContain(`POST ${issuer}/token`);
     expect(requests).toContain(`GET ${issuer}/jwks`);
@@ -147,7 +157,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     // Comportamento problematico attuale, NON un criterio di sicurezza superato.
     expect((await firstValueFrom(oidc.isAuthenticated$)).isAuthenticated).toBe(true);
   });
-  it('caratterizza il refresh automatico quando entrambe le operazioni di pulizia falliscono', async () => {
+  it('non avvia refresh disabilitato quando entrambe le operazioni di pulizia falliscono', async () => {
     const { storage, flow, requests } = await setup(false, true);
     // Simulazioni intenzionali: clear non viene eseguito e i token restano in memoria.
     vi.spyOn(storage, 'clearTransaction').mockImplementation(() => {
@@ -158,11 +168,14 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     });
     await flow.initialize();
     expect(flow.status).toBe('callback-error');
+    expect(storage.isQuarantined).toBe(true);
+    expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+    expect(await flow.getAccessToken()).toBe('');
     await new Promise((resolve) => setTimeout(resolve, 3500));
-    expect(requests).toContain('refresh-observed');
+    expect(requests).not.toContain('refresh-observed');
   }, 8000);
 
-  it('caratterizza un errore persistente di removeItem con refresh attivo', async () => {
+  it('gestisce un errore persistente di removeItem con refresh disabilitato', async () => {
     const { storage, oidc, flow, requests } = await setup(false, true);
     const original = storage.clearTransaction.bind(storage);
     const nativeRemove = Storage.prototype.removeItem;
@@ -204,6 +217,31 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
 
     await new Promise((resolve) => setTimeout(resolve, 3500));
 
+    expect(requests).not.toContain('refresh-observed');
+  }, 8000);
+  it('genera URL con PKCE usando servizio e storage reali', async () => {
+    const { flow, storage, navigate } = await setup();
+    await flow.startLogin();
+    expect(navigate).toHaveBeenCalledOnce();
+    const url = new URL(navigate.mock.calls[0][0]);
+    const transaction = JSON.parse(storage.read('test')!);
+    expect(url.searchParams.get('state')).toBe(transaction.authStateControl);
+    expect(url.searchParams.get('nonce')).toBe(transaction.authNonce);
+    expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(url.searchParams.get('code_challenge')).toBe(
+      createHash('sha256').update(transaction.codeVerifier).digest('base64url'),
+    );
+    const persisted = sessionStorage.getItem('axon.oidc.split-transaction.test')!;
+    expect(persisted).not.toContain('accesso-fittizio');
+    expect(persisted).not.toContain('refresh-fittizio');
+  });
+  it('nega il token scaduto al controllo successivo senza refresh automatico', async () => {
+    const { flow, requests } = await setup(false, true);
+    await flow.initialize();
+    expect(flow.status).toBe('authenticated');
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(await flow.getAccessToken()).toBe('');
+    expect(await firstValueFrom(flow.authenticated$)).toBe(false);
     expect(requests).not.toContain('refresh-observed');
   }, 8000);
 });

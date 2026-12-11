@@ -6,7 +6,16 @@ import {
   OidcSecurityService,
   provideAuth,
 } from 'angular-auth-oidc-client';
-import { firstValueFrom, map, of, throwError, Subject, switchMap, Observable } from 'rxjs';
+import {
+  firstValueFrom,
+  map,
+  of,
+  throwError,
+  Subject,
+  switchMap,
+  Observable,
+  catchError,
+} from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash, generateKeyPairSync, sign, webcrypto } from 'node:crypto';
 import { inspect } from 'node:util';
@@ -38,6 +47,42 @@ function issuerKeys() {
 }
 
 describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
+  it('blocca in rete il retry del refresh interno della libreria dopo errore', async () => {
+    const { provideHttpClient, withInterceptors, HttpClient } =
+      await import('@angular/common/http');
+    const { noRefreshRetryInterceptor, RefreshRetryGate } =
+      await import('./no-refresh-retry.interceptor');
+    let calls = 0;
+    TestBed.configureTestingModule({
+      providers: [
+        provideHttpClient(withInterceptors([noRefreshRetryInterceptor])),
+        {
+          provide: HttpBackend,
+          useValue: {
+            handle: () => {
+              calls++;
+              return throwError(() => new Error('rete-down'));
+            },
+          },
+        },
+      ],
+    });
+    TestBed.inject(RefreshRetryGate).reset();
+    const http = TestBed.inject(HttpClient);
+    await firstValueFrom(
+      http
+        .post('/token', 'grant_type=refresh_token&refresh_token=fittizio')
+        .pipe(catchError((e) => of(e))),
+    );
+    await expect(
+      firstValueFrom(
+        http
+          .post('/token', 'grant_type=refresh_token&refresh_token=fittizio')
+          .pipe(catchError((e) => of(e))),
+      ),
+    ).resolves.toBeInstanceOf(Error);
+    expect(calls).toBe(1);
+  });
   afterEach(() => {
     vi.restoreAllMocks();
     sessionStorage.clear();
@@ -1296,5 +1341,106 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     expect(flow.status).toBe('callback-error');
     expect(await flow.getAccessToken()).toBe('');
     expect(await firstValueFrom(oidc.getAccessToken('test'))).toBe('');
+  });
+  it('candidata: errori persistenti lettura e rimozione dopo refresh avviato negano tutto', async () => {
+    const { flow, oidc, storage, requests, refreshResponse, setElapsed } = await setup(
+      false,
+      true,
+      true,
+      false,
+      true,
+    );
+    await flow.initialize();
+    expect(await flow.getAccessToken()).toBe('accesso-fittizio');
+    setElapsed(270_000);
+    expect(await flow.getAccessToken()).toBe('');
+    expect(requests.filter((item) => item === 'refresh-observed')).toHaveLength(1);
+    sessionStorage.setItem(
+      'axon.oidc.split-transaction.test',
+      JSON.stringify({ authStateControl: 'stato-fittizio' }),
+    );
+    let reads = 0,
+      removes = 0;
+    const read = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      reads++;
+      throw new DOMException('lettura-fittizia', 'SecurityError');
+    });
+    const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      removes++;
+      throw new DOMException('rimozione-fittizia', 'SecurityError');
+    });
+    refreshResponse.next(
+      new HttpResponse({
+        status: 200,
+        url: `${issuer}/token`,
+        body: {
+          access_token: 'accesso-tardivo-fittizio',
+          refresh_token: 'refresh-tardivo-fittizio',
+          token_type: 'Bearer',
+          expires_in: 300,
+        },
+      }),
+    );
+    refreshResponse.complete();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(reads).toBeGreaterThan(0);
+    expect(storage.isQuarantined).toBe(true);
+    expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+    expect(await flow.getAccessToken()).toBe('');
+    expect(await firstValueFrom(oidc.getAccessToken('test'))).toBe('');
+    expect(requests.filter((item) => item === 'refresh-observed')).toHaveLength(1);
+    expect(() => storage.clear()).toThrow();
+    expect(removes).toBeGreaterThan(0);
+    expect(await flow.getAccessToken()).toBe('');
+    read.mockRestore();
+    remove.mockRestore();
+    // La chiave temporanea può restare se il browser rifiuta la rimozione.
+    expect(sessionStorage.getItem('axon.oidc.split-transaction.test')).not.toBeNull();
+  });
+  it('candidata: quarantena durante refresh e rimozione fallita non accettano risposta tardiva', async () => {
+    const { flow, oidc, storage, requests, refreshResponse, setElapsed } = await setup(
+      false,
+      true,
+      true,
+      false,
+      true,
+    );
+    await flow.initialize();
+    setElapsed(270_000);
+    expect(await flow.getAccessToken()).toBe('');
+    expect(requests.filter((item) => item === 'refresh-observed')).toHaveLength(1);
+    sessionStorage.setItem(
+      'axon.oidc.split-transaction.test',
+      JSON.stringify({ authStateControl: 'stato-fittizio' }),
+    );
+    let removes = 0;
+    const remove = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      removes++;
+      throw new DOMException('rimozione-fittizia', 'SecurityError');
+    });
+    storage.quarantine();
+    expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+    expect(() => storage.clear()).toThrow();
+    expect(removes).toBeGreaterThan(0);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    refreshResponse.next(
+      new HttpResponse({
+        status: 200,
+        url: `${issuer}/token`,
+        body: {
+          access_token: 'accesso-tardivo-fittizio',
+          refresh_token: 'refresh-tardivo-fittizio',
+          token_type: 'Bearer',
+          expires_in: 300,
+        },
+      }),
+    );
+    refreshResponse.complete();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await flow.getAccessToken()).toBe('');
+    expect(await firstValueFrom(oidc.getAccessToken('test'))).toBe('');
+    expect(requests.filter((item) => item === 'refresh-observed')).toHaveLength(1);
+    remove.mockRestore();
+    expect(sessionStorage.getItem('axon.oidc.split-transaction.test')).not.toBeNull();
   });
 });

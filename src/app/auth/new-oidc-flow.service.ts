@@ -6,6 +6,7 @@ import { AuthSecurityStorage } from './auth-security-storage';
 import { isValidTokenLifetime } from './token-lifetime';
 import { IntegratedRefreshExperiment } from './refresh-integration.experimental';
 import { type ClockSample } from './lifetime-window.experimental';
+import { RefreshRetryGate } from './no-refresh-retry.interceptor';
 
 export const OIDC_NAVIGATE = new InjectionToken<(url: string) => void>('OIDC_NAVIGATE', {
   providedIn: 'root',
@@ -30,6 +31,7 @@ export class NewOidcFlowService {
   private readonly destroyRef = inject(DestroyRef);
   private readonly refreshEnabled = inject(EXPERIMENTAL_REFRESH);
   private readonly clock = inject(REFRESH_CLOCK);
+  private readonly refreshRetryGate = inject(RefreshRetryGate);
   private refreshSession: IntegratedRefreshExperiment | null = null;
   private readonly authenticatedState = new BehaviorSubject(false);
   // Informazione UI: guard e interceptor devono usare getAccessToken(),
@@ -100,6 +102,7 @@ export class NewOidcFlowService {
     }
   }
   async initialize(): Promise<void> {
+    this.refreshRetryGate.reset();
     if (this.busy) throw new Error('Operazione OIDC già in corso');
     this.busy = true;
     try {
@@ -193,6 +196,7 @@ export class NewOidcFlowService {
     }
   }
   async startLogin(): Promise<void> {
+    this.refreshRetryGate.reset();
     if (this.busy) throw new Error('Operazione OIDC già in corso');
     this.busy = true;
     this.revoke();

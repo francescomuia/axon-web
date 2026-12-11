@@ -32,7 +32,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     sessionStorage.clear();
     window.history.replaceState(null, '', '/');
   });
-  async function setup(wrongKey = false) {
+  async function setup(wrongKey = false, refresh = false) {
     Object.defineProperty(window.crypto, 'subtle', { value: webcrypto.subtle, configurable: true });
     const issued = issuerKeys();
     const jwk = wrongKey ? issuerKeys().jwk : issued.jwk;
@@ -50,6 +50,10 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
           };
         else if (req.method === 'POST' && req.url === `${issuer}/token`) {
           const form = new URLSearchParams(req.body as string);
+          if (form.get('grant_type') === 'refresh_token') {
+            requests.push('refresh-observed');
+            return throwError(() => new Error('refresh-fittizio-bloccato'));
+          }
           expect(form.get('code')).toBe('codice-fittizio');
           expect(form.get('code_verifier')).toBe('verifier-fittizio');
           body = {
@@ -57,7 +61,7 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
             id_token: issued.idToken,
             refresh_token: 'refresh-fittizio',
             token_type: 'Bearer',
-            expires_in: 300,
+            expires_in: refresh ? 1 : 300,
           };
         } else if (req.method === 'GET' && req.url === `${issuer}/jwks`) body = { keys: [jwk] };
         else return throwError(() => new Error('Richiesta non prevista'));
@@ -79,7 +83,9 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
             logLevel: LogLevel.None,
             triggerAuthorizationResultEvent: true,
             autoUserInfo: false,
-            silentRenew: false,
+            silentRenew: refresh,
+            useRefreshToken: refresh,
+            tokenRefreshInSeconds: 1,
           },
         }),
         AuthSecurityStorage,
@@ -141,4 +147,18 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
     // Comportamento problematico attuale, NON un criterio di sicurezza superato.
     expect((await firstValueFrom(oidc.isAuthenticated$)).isAuthenticated).toBe(true);
   });
+  it('caratterizza il refresh automatico quando entrambe le operazioni di pulizia falliscono', async () => {
+    const { storage, flow, requests } = await setup(false, true);
+    // Simulazioni intenzionali: clear non viene eseguito e i token restano in memoria.
+    vi.spyOn(storage, 'clearTransaction').mockImplementation(() => {
+      throw new Error('errore-fittizio');
+    });
+    vi.spyOn(storage, 'clear').mockImplementation(() => {
+      throw new Error('errore-fittizio');
+    });
+    await flow.initialize();
+    expect(flow.status).toBe('callback-error');
+    await new Promise((resolve) => setTimeout(resolve, 3500));
+    expect(requests).toContain('refresh-observed');
+  }, 8000);
 });

@@ -140,7 +140,11 @@ export class NewOidcFlowService {
         }
       }
       if (authenticated && !this.storage.isQuarantined) {
-        if (this.refreshEnabled && anchor) {
+        if (this.refreshEnabled) {
+          if (!anchor) {
+            this.failClosed();
+            return;
+          }
           const session = new IntegratedRefreshExperiment(
             this.clock,
             () =>

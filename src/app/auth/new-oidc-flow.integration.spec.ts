@@ -1126,4 +1126,17 @@ describe('NewOidcFlowService con libreria reale (caratterizzazione)', () => {
       vi.useRealTimers();
     }
   });
+  it.each([undefined, null, { wallMs: NaN, monotonicMs: 1000 }])(
+    'review: anchor iniziale non valido non autentica la UI: %s',
+    async (invalidClock) => {
+      const { flow, storage, oidc } = await setup(false, true, true, false, true);
+      vi.spyOn(flow as unknown as { clock: () => unknown }, 'clock').mockReturnValue(invalidClock);
+      await flow.initialize();
+      expect(await firstValueFrom(flow.authenticated$)).toBe(false);
+      expect(await flow.getAccessToken()).toBe('');
+      expect(storage.isQuarantined).toBe(true);
+      expect(flow.status).toBe('callback-error');
+      expect(await firstValueFrom(oidc.getAccessToken('test'))).toBe('');
+    },
+  );
 });
